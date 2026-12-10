@@ -239,6 +239,101 @@ const getTimeGreeting = () => {
     return 'Good Evening';
 };
 
+function getInviteTokenFromHash() {
+    const hash = window.location.hash || '';
+    const qIdx = hash.indexOf('?');
+    const pathPart = (qIdx >= 0 ? hash.slice(0, qIdx) : hash).replace(/^#\/?/, '');
+    if (pathPart !== 'invite' || qIdx < 0) return '';
+    return new URLSearchParams(hash.slice(qIdx + 1)).get('token') || '';
+}
+
+function InviteAccept({ token, currentUser, onLogoutForInvite, onComplete, onBackToLogin }) {
+    const [invite, setInvite] = useState(null);
+    const [loading, setLoading] = useState(true);
+    const [loadError, setLoadError] = useState('');
+    const [form, setForm] = useState({ name: '', phone: '' });
+    const [error, setError] = useState('');
+    const [submitting, setSubmitting] = useState(false);
+
+    useEffect(() => {
+        let active = true;
+        setLoading(true);
+        setLoadError('');
+        api(`/api/auth/invite?token=${encodeURIComponent(token)}`)
+            .then((data) => { if (active) setInvite(data); })
+            .catch((err) => { if (active) setLoadError(err.message); })
+            .finally(() => { if (active) setLoading(false); });
+        return () => { active = false; };
+    }, [token]);
+
+    const submit = async (event) => {
+        event.preventDefault();
+        setError('');
+        setSubmitting(true);
+        try {
+            const data = await api('/api/auth/invite/accept', {
+                method: 'POST',
+                body: JSON.stringify({ token, name: form.name, phone: form.phone })
+            });
+            localStorage.setItem('frameflow_token', data.token);
+            localStorage.setItem('frameflow_user', JSON.stringify(data.user));
+            onComplete(data.user);
+        } catch (err) {
+            setError(err.message);
+        } finally {
+            setSubmitting(false);
+        }
+    };
+
+    return (
+        <div className="login-shell">
+            <section className="login-visual"><div className="brand-mark">F</div><div><p className="eyebrow">PRIVATE CREATOR NETWORK</p><h1>Great edits deserve<br />a great workflow.</h1><p>Claim, create, review and get paid — all in one focused workspace.</p></div></section>
+            <section className="login-panel">
+                <div className="login-card">
+                    <div className="mobile-brand"><span className="brand-mark small">F</span><strong>FrameFlow</strong></div>
+                    <p className="eyebrow">WORKSPACE INVITATION</p>
+                    {loading ? (
+                        <>
+                            <h2>Checking invite…</h2>
+                            <p className="field-hint">Please wait while we verify your invite link.</p>
+                        </>
+                    ) : loadError ? (
+                        <>
+                            <h2>Invite unavailable</h2>
+                            <div className="alert">{loadError}</div>
+                            <button type="button" className="primary full" onClick={onBackToLogin}>Go to Sign in <span>→</span></button>
+                        </>
+                    ) : currentUser ? (
+                        <>
+                            <h2>Already signed in</h2>
+                            <p className="field-hint">You are signed in as <strong>{currentUser.email}</strong>. Sign out first to accept this invite for <strong>{invite.email}</strong>.</p>
+                            <div className="invite-summary-pill">
+                                <span>Role: <strong>{invite.role === 'admin' ? 'Admin' : invite.roleType}</strong></span>
+                                <small>{invite.email}</small>
+                            </div>
+                            <button type="button" className="primary full" onClick={onLogoutForInvite}>Sign out &amp; Accept invite <span>→</span></button>
+                            <button type="button" className="login-text-button" onClick={onBackToLogin}>Return to workspace</button>
+                        </>
+                    ) : (
+                        <form onSubmit={submit} className="invite-accept-form">
+                            <h2>Create your {invite.role === 'admin' ? 'Admin' : invite.roleType} account</h2>
+                            <div className="invite-summary-pill">
+                                <span>Invited email</span>
+                                <strong>{invite.email}</strong>
+                            </div>
+                            {error && <div className="alert">{error}</div>}
+                            <label>Full name<input required autoFocus placeholder="Enter your full name" value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} /></label>
+                            <label>Phone / WhatsApp (optional)<input type="tel" placeholder="919876543210" value={form.phone} onChange={(e) => setForm({ ...form, phone: e.target.value })} /></label>
+                            <button className="primary full" type="submit" disabled={submitting}>{submitting ? 'Creating account…' : 'Create account & Sign in'} <span>→</span></button>
+                            <p className="login-hint">After setup, sign in anytime using Email OTP. <button type="button" className="login-text-button" onClick={onBackToLogin}>Back to sign in</button></p>
+                        </form>
+                    )}
+                </div>
+            </section>
+        </div>
+    );
+}
+
 function Login({ onLogin }) {
     const [role, setRole] = useState('admin');
     const [flow, setFlow] = useState('login');
@@ -924,60 +1019,14 @@ function EditorView({ onBusy, page, user, onNavigate }) {
             </div>;
         })()}
         {chatProject && <ProjectChatModal project={chatProject} currentUser={user} onClose={() => setChatProject(null)} />}
-        {createUserModal && (
-            <div className="payout-overlay" onMouseDown={(e) => { if (e.target === e.currentTarget) closeCreateUserModal(); }}>
-                <section className="payout-dialog user-create-dialog" role="dialog" aria-modal="true" aria-labelledby="create-user-title">
-                    <div className="payout-dialog-heading">
-                        <div>
-                            <p className="eyebrow">{createUserModal.role === 'admin' ? 'WORKSPACE ADMIN' : 'FREELANCE TEAM'}</p>
-                            <h2 id="create-user-title">{createUserModal.role === 'admin' ? 'Create admin' : 'Create editor'}</h2>
-                        </div>
-                        <button type="button" className="payout-close" aria-label="Close create account dialog" disabled={createUserModal.submitting} onClick={closeCreateUserModal}>×</button>
-                    </div>
-                    <div className="role-selector create-user-role-tabs" aria-label="Account role">
-                        <button type="button" className={createUserModal.role === 'admin' ? 'active' : ''} disabled={createUserModal.submitting} onClick={() => setCreateUserModal((prev) => prev ? { ...prev, role: 'admin', error: '' } : prev)}><span>♙</span> Admin</button>
-                        <button type="button" className={createUserModal.role === 'editor' ? 'active' : ''} disabled={createUserModal.submitting} onClick={() => setCreateUserModal((prev) => prev ? { ...prev, role: 'editor', error: '' } : prev)}><span>▶</span> Editor</button>
-                    </div>
-                    <form onSubmit={submitCreateUser}>
-                        {createUserModal.error && <div className="alert">{createUserModal.error}</div>}
-                        <label className="payout-field">Full name
-                            <input required autoFocus placeholder={createUserModal.role === 'admin' ? 'e.g. Karthik' : 'e.g. Arun Kumar'} value={createUserModal.name} onChange={(e) => setCreateUserModal((prev) => prev ? { ...prev, name: e.target.value } : prev)} />
-                        </label>
-                        <label className="payout-field">Email address
-                            <input type="email" required placeholder="name@example.com" value={createUserModal.email} onChange={(e) => setCreateUserModal((prev) => prev ? { ...prev, email: e.target.value } : prev)} />
-                        </label>
-                        <label className="payout-field">Phone / WhatsApp (optional)
-                            <input type="tel" placeholder="919876543210" value={createUserModal.phone} onChange={(e) => setCreateUserModal((prev) => prev ? { ...prev, phone: e.target.value } : prev)} />
-                        </label>
-                        {createUserModal.role === 'editor' && (
-                            <label className="payout-field">Role type
-                                <select value={createUserModal.roleType} onChange={(e) => setCreateUserModal((prev) => prev ? { ...prev, roleType: e.target.value } : prev)}>
-                                    <option value="Editor">Editor</option>
-                                    <option value="Designer">Designer</option>
-                                </select>
-                            </label>
-                        )}
-                        <label className="payout-field">Password (optional)
-                            <input type="password" minLength={8} placeholder="Leave blank for Email OTP login" value={createUserModal.password} onChange={(e) => setCreateUserModal((prev) => prev ? { ...prev, password: e.target.value } : prev)} />
-                            <small>User can sign in immediately using Email OTP sent to their email.</small>
-                        </label>
-                        <div className="payout-dialog-actions">
-                            <button type="button" className="secondary" disabled={createUserModal.submitting} onClick={closeCreateUserModal}>Cancel</button>
-                            <button type="submit" className="primary" disabled={createUserModal.submitting}>
-                                {createUserModal.submitting ? 'Creating…' : createUserModal.role === 'admin' ? 'Create admin →' : 'Create editor →'}
-                            </button>
-                        </div>
-                    </form>
-                </section>
-            </div>
-        )}
     </>;
 }
 
 function AdminView({ onBusy, page, user, onUserUpdate, onNavigate }) {
-    const [projects, setProjects] = useState([]); const [submissions, setSubmissions] = useState([]); const [editors, setEditors] = useState([]); const [admins, setAdmins] = useState([]); const [payments, setPayments] = useState([]); const [dashboard, setDashboard] = useState(null); const [showForm, setShowForm] = useState(false); const [error, setError] = useState(''); const [accountNotice, setAccountNotice] = useState('');
+    const [projects, setProjects] = useState([]); const [submissions, setSubmissions] = useState([]); const [editors, setEditors] = useState([]); const [admins, setAdmins] = useState([]); const [invites, setInvites] = useState([]); const [payments, setPayments] = useState([]); const [dashboard, setDashboard] = useState(null); const [showForm, setShowForm] = useState(false); const [error, setError] = useState(''); const [accountNotice, setAccountNotice] = useState('');
     const [createUserModal, setCreateUserModal] = useState(null);
     const [managingAdminId, setManagingAdminId] = useState(null);
+    const [revokingInviteId, setRevokingInviteId] = useState(null);
     const [payoutForm, setPayoutForm] = useState(null);
     const [payoutSubmitting, setPayoutSubmitting] = useState(false);
     const [screenshotPreview, setScreenshotPreview] = useState(null);
@@ -1012,11 +1061,12 @@ function AdminView({ onBusy, page, user, onUserUpdate, onNavigate }) {
     const failCountRef = useRef(0);
     const load = async (silent = false) => {
         try {
-            const [p, s, ed, ad, pay, dash, me] = await Promise.all([
+            const [p, s, ed, ad, inv, pay, dash, me] = await Promise.all([
                 api('/api/projects'),
                 api('/api/submissions'),
                 api('/api/admin/editors'),
                 api('/api/admin/admins'),
+                api('/api/admin/invites'),
                 api('/api/admin/payments'),
                 api('/api/admin/dashboard'),
                 api('/api/me')
@@ -1026,6 +1076,7 @@ function AdminView({ onBusy, page, user, onUserUpdate, onNavigate }) {
             setSubmissions(s);
             setEditors(ed);
             setAdmins(ad);
+            setInvites(inv);
             setPayments(pay);
             setDashboard(dash);
             if (me) setProfile({ name: me.name || '', email: me.email || '', phone: me.phone || '' });
@@ -1166,20 +1217,62 @@ function AdminView({ onBusy, page, user, onUserUpdate, onNavigate }) {
         catch (e) { setError(e.message); }
     };
     const approveClient = async (submission) => { try { await api(`/api/projects/${submission.project._id}/client-approve`, { method: 'POST', body: '{}' }); await load(); } catch (e) { setError(e.message); } };
-    const openCreateUserModal = (role = 'editor') => {
+    const openCreateUserModal = (role = 'editor', mode = 'invite') => {
         setAccountNotice('');
-        setCreateUserModal({ role, name: '', email: '', phone: '', roleType: 'Editor', password: '', error: '', submitting: false });
+        setCreateUserModal({
+            mode,
+            role,
+            name: '',
+            email: '',
+            phone: '',
+            roleType: 'Editor',
+            password: '',
+            generatedLink: '',
+            emailSent: false,
+            copied: false,
+            error: '',
+            submitting: false
+        });
     };
     const closeCreateUserModal = () => {
         if (createUserModal?.submitting) return;
         setCreateUserModal(null);
     };
+    const copyGeneratedInvite = async () => {
+        if (!createUserModal?.generatedLink) return;
+        try {
+            await navigator.clipboard.writeText(createUserModal.generatedLink);
+            setCreateUserModal((prev) => prev ? { ...prev, copied: true } : prev);
+        } catch {
+            setCreateUserModal((prev) => prev ? { ...prev, error: 'Copy failed — select and copy the link manually.' } : prev);
+        }
+    };
     const submitCreateUser = async (event) => {
         event.preventDefault();
         if (!createUserModal || createUserModal.submitting) return;
         const targetRole = createUserModal.role === 'admin' ? 'admin' : 'editor';
-        setCreateUserModal((prev) => prev ? { ...prev, submitting: true, error: '' } : prev);
+        setCreateUserModal((prev) => prev ? { ...prev, submitting: true, error: '', copied: false } : prev);
         try {
+            if (createUserModal.mode === 'invite') {
+                const res = await api('/api/admin/invites', {
+                    method: 'POST',
+                    body: JSON.stringify({
+                        email: createUserModal.email,
+                        role: targetRole,
+                        ...(targetRole === 'editor' ? { roleType: createUserModal.roleType } : {})
+                    })
+                });
+                const link = `${window.location.origin}/#/invite?token=${res.token}`;
+                setCreateUserModal((prev) => prev ? {
+                    ...prev,
+                    submitting: false,
+                    generatedLink: link,
+                    emailSent: Boolean(res.emailSent),
+                    error: ''
+                } : prev);
+                await load();
+                return;
+            }
             const endpoint = targetRole === 'admin' ? '/api/admin/admins' : '/api/admin/editors';
             const payload = {
                 name: createUserModal.name,
@@ -1195,6 +1288,15 @@ function AdminView({ onBusy, page, user, onUserUpdate, onNavigate }) {
         } catch (e) {
             setCreateUserModal((prev) => prev ? { ...prev, submitting: false, error: e.message } : prev);
         }
+    };
+    const revokeInvite = async (inviteItem) => {
+        if (!window.confirm(`Revoke invite for ${inviteItem.email}?`)) return;
+        setRevokingInviteId(inviteItem._id);
+        try {
+            await api(`/api/admin/invites/${inviteItem._id}`, { method: 'DELETE', body: '{}' });
+            setInvites((current) => current.filter((item) => item._id !== inviteItem._id));
+        } catch (e) { setError(e.message); }
+        finally { setRevokingInviteId(null); }
     };
     const manageAdmin = async (adminItem) => {
         const nextActive = !adminItem.active;
@@ -1371,7 +1473,7 @@ function AdminView({ onBusy, page, user, onUserUpdate, onNavigate }) {
     return <>
         {error && <div className="alert page-alert">{error}</div>}
         {accountNotice && <div className="login-notice page-alert admin-notice-banner" role="status"><span>✓ {accountNotice}</span><button type="button" className="notice-dismiss" aria-label="Dismiss notice" onClick={() => setAccountNotice('')}>×</button></div>}
-        {page === 'dashboard' && <><Header title={`${getTimeGreeting()}, ${user?.name || 'Admin'}`} subtitle="A complete overview of projects, reviews and team activity." action={<div className="dashboard-actions"><span className="live-clock">◷ {liveTime}</span><button type="button" className="secondary" onClick={() => openCreateUserModal('editor')}>+ Create user</button><button type="button" className="primary" onClick={() => openProjectForm()}>+ New project</button></div>} />
+        {page === 'dashboard' && <><Header title={`${getTimeGreeting()}, ${user?.name || 'Admin'}`} subtitle="A complete overview of projects, reviews and team activity." action={<div className="dashboard-actions"><span className="live-clock">◷ {liveTime}</span><button type="button" className="secondary" onClick={() => openCreateUserModal('editor', 'invite')}>+ Invite / Create user</button><button type="button" className="primary" onClick={() => openProjectForm()}>+ New project</button></div>} />
             {submissions.filter((s) => s.status === 'Submitted').length > 0 && (
                 <div className="marketplace-alert review-alert" role="alert">
                     <span className="alert-bell">✓</span>
@@ -1476,6 +1578,41 @@ function AdminView({ onBusy, page, user, onUserUpdate, onNavigate }) {
         })}</div></>}
         {page === 'payments' && <><Header title="Payments" subtitle="Upload payout screenshots and track balances." /><div className="table-card"><table><thead><tr><th>Editor</th><th>Wallet balance</th><th>Payout history</th><th>Action</th></tr></thead><tbody>{payments.map((item) => <tr key={item.editor._id}><td><strong>{item.editor.name}</strong><small>{item.editor.email}</small></td><td>{money(item.balance)}</td><td><div className="payout-history">{item.payouts?.length ? item.payouts.map((payout) => <div className="payout-entry" key={payout._id}><div><strong>{money(payout.amount)}</strong><small>{new Date(payout.createdAt).toLocaleDateString()} · {payout.status}{payout.upiTransactionId ? ` · UPI ${payout.upiTransactionId}` : ''}</small></div>{payout.screenshotUrl ? <div className="payout-entry-actions"><button type="button" className="secondary compact" onClick={() => setScreenshotPreview({ url: payout.screenshotUrl, editorName: item.editor.name, amount: payout.amount })}>View screenshot</button><button type="button" className="secondary compact payout-delete" onClick={() => setPayoutToDelete(payout)}>Delete screenshot</button></div> : <small className="payout-removed">Screenshot deleted</small>}</div>) : <small className="payout-empty">No payout screenshots yet.</small>}</div></td><td><button className="secondary" onClick={() => openPayoutForm(item.editor._id)}>Upload payout screenshot</button></td></tr>)}</tbody></table></div></>}
         {page === 'settings' && <><Header title="Admin details" subtitle="Manage email, WhatsApp notification details, and admin access." action={<button type="button" className="primary" onClick={() => openCreateUserModal('admin')}>+ Create admin</button>} /><div className="settings-grid"><form className="settings-card" onSubmit={saveProfile}><div className="settings-heading"><div className="avatar large">{profile.name?.charAt(0) || 'A'}</div><div><p className="eyebrow">ACCOUNT INFORMATION</p><h2>Notification contact</h2></div></div><label>Admin name<input required value={profile.name} onChange={(e) => setProfile({ ...profile, name: e.target.value })} /></label><label>Admin email<input required type="email" value={profile.email} onChange={(e) => setProfile({ ...profile, email: e.target.value })} /></label><label>WhatsApp number<input required type="tel" value={profile.phone} onChange={(e) => setProfile({ ...profile, phone: e.target.value })} placeholder="919876543210" /></label>{profileStatus && <div className="settings-status">{profileStatus}</div>}<div className="settings-actions"><button className="primary" type="submit">Save admin details</button><button className="secondary" type="button" onClick={testNotifications}>Send test message</button></div></form><aside className="notification-card"><p className="eyebrow">NOTIFICATION STATUS</p><h2>Delivery channels</h2><div className="channel-row"><span>✉</span><div><strong>Email</strong><small>{profile.email}</small></div></div><div className="channel-row"><span>◉</span><div><strong>WhatsApp</strong><small>{profile.phone}</small></div></div></aside></div>
+            <section className="admin-accounts-panel">
+                <div className="admin-accounts-head">
+                    <div>
+                        <p className="eyebrow">PENDING INVITATIONS</p>
+                        <h2>Active invite links ({invites.length})</h2>
+                    </div>
+                    <button type="button" className="secondary compact" onClick={() => openCreateUserModal('editor', 'invite')}>+ Generate invite</button>
+                </div>
+                {invites.length === 0 ? (
+                    <div className="empty">No pending invite links. Click "+ Generate invite" to invite a new Admin or Editor.</div>
+                ) : (
+                    <div className="editor-grid">
+                        {invites.map((inv) => (
+                            <article className="editor-profile-card" key={inv._id}>
+                                <div className="editor-card-head">
+                                    <div className="editor-card-identity">
+                                        <div className="avatar editor-card-avatar">{inv.email?.charAt(0)?.toUpperCase() || 'U'}</div>
+                                        <div className="editor-card-meta">
+                                            <h3>{inv.email}</h3>
+                                            <p>{inv.role === 'admin' ? 'Admin invite' : `${inv.roleType || 'Editor'} invite`} · Expires {new Date(inv.expiresAt).toLocaleDateString('en-IN', { day: 'numeric', month: 'short' })}</p>
+                                        </div>
+                                    </div>
+                                    <span className="editor-status active"><i></i> Pending</span>
+                                </div>
+                                <div className="editor-card-actions">
+                                    <button type="button" className="secondary compact" onClick={() => openCreateUserModal(inv.role, 'invite')}>New link</button>
+                                    <button type="button" className="secondary compact payout-delete" disabled={revokingInviteId === inv._id} onClick={() => revokeInvite(inv)}>
+                                        {revokingInviteId === inv._id ? 'Revoking…' : 'Revoke'}
+                                    </button>
+                                </div>
+                            </article>
+                        ))}
+                    </div>
+                )}
+            </section>
             <section className="admin-accounts-panel">
                 <div className="admin-accounts-head">
                     <div>
@@ -1658,44 +1795,76 @@ function AdminView({ onBusy, page, user, onUserUpdate, onNavigate }) {
                     <div className="payout-dialog-heading">
                         <div>
                             <p className="eyebrow">{createUserModal.role === 'admin' ? 'WORKSPACE ADMIN' : 'FREELANCE TEAM'}</p>
-                            <h2 id="create-user-title">{createUserModal.role === 'admin' ? 'Create admin' : 'Create editor'}</h2>
+                            <h2 id="create-user-title">{createUserModal.mode === 'invite' ? 'Generate invite link' : createUserModal.role === 'admin' ? 'Create admin' : 'Create editor'}</h2>
                         </div>
                         <button type="button" className="payout-close" aria-label="Close create account dialog" disabled={createUserModal.submitting} onClick={closeCreateUserModal}>×</button>
                     </div>
-                    <div className="role-selector create-user-role-tabs" aria-label="Account role">
-                        <button type="button" className={createUserModal.role === 'admin' ? 'active' : ''} disabled={createUserModal.submitting} onClick={() => setCreateUserModal((prev) => prev ? { ...prev, role: 'admin', error: '' } : prev)}><span>♙</span> Admin</button>
-                        <button type="button" className={createUserModal.role === 'editor' ? 'active' : ''} disabled={createUserModal.submitting} onClick={() => setCreateUserModal((prev) => prev ? { ...prev, role: 'editor', error: '' } : prev)}><span>▶</span> Editor</button>
+                    <div className="invite-mode-tabs" role="tablist" aria-label="Onboarding method">
+                        <button type="button" className={createUserModal.mode === 'invite' ? 'active' : ''} disabled={createUserModal.submitting} onClick={() => setCreateUserModal((prev) => prev ? { ...prev, mode: 'invite', error: '', generatedLink: '' } : prev)}>Invite link</button>
+                        <button type="button" className={createUserModal.mode === 'direct' ? 'active' : ''} disabled={createUserModal.submitting} onClick={() => setCreateUserModal((prev) => prev ? { ...prev, mode: 'direct', error: '', generatedLink: '' } : prev)}>Create directly</button>
                     </div>
-                    <form onSubmit={submitCreateUser}>
-                        {createUserModal.error && <div className="alert">{createUserModal.error}</div>}
-                        <label className="payout-field">Full name
-                            <input required autoFocus placeholder={createUserModal.role === 'admin' ? 'e.g. Karthik' : 'e.g. Arun Kumar'} value={createUserModal.name} onChange={(e) => setCreateUserModal((prev) => prev ? { ...prev, name: e.target.value } : prev)} />
-                        </label>
-                        <label className="payout-field">Email address
-                            <input type="email" required placeholder="name@example.com" value={createUserModal.email} onChange={(e) => setCreateUserModal((prev) => prev ? { ...prev, email: e.target.value } : prev)} />
-                        </label>
-                        <label className="payout-field">Phone / WhatsApp (optional)
-                            <input type="tel" placeholder="919876543210" value={createUserModal.phone} onChange={(e) => setCreateUserModal((prev) => prev ? { ...prev, phone: e.target.value } : prev)} />
-                        </label>
-                        {createUserModal.role === 'editor' && (
-                            <label className="payout-field">Role type
-                                <select value={createUserModal.roleType} onChange={(e) => setCreateUserModal((prev) => prev ? { ...prev, roleType: e.target.value } : prev)}>
-                                    <option value="Editor">Editor</option>
-                                    <option value="Designer">Designer</option>
-                                </select>
+                    <div className="role-selector create-user-role-tabs" aria-label="Account role">
+                        <button type="button" className={createUserModal.role === 'admin' ? 'active' : ''} disabled={createUserModal.submitting} onClick={() => setCreateUserModal((prev) => prev ? { ...prev, role: 'admin', error: '', generatedLink: '' } : prev)}><span>♙</span> Admin</button>
+                        <button type="button" className={createUserModal.role === 'editor' ? 'active' : ''} disabled={createUserModal.submitting} onClick={() => setCreateUserModal((prev) => prev ? { ...prev, role: 'editor', error: '', generatedLink: '' } : prev)}><span>▶</span> Editor</button>
+                    </div>
+                    {createUserModal.generatedLink ? (
+                        <div className="invite-link-result">
+                            <div className="login-notice" role="status">
+                                ✓ Invite link generated for <strong>{createUserModal.email}</strong> ({createUserModal.role === 'admin' ? 'Admin' : createUserModal.roleType}){createUserModal.emailSent ? ' and sent by email.' : '.'}
+                            </div>
+                            <label className="payout-field">Shareable invite link (valid 7 days)
+                                <div className="invite-copy-row">
+                                    <input readOnly value={createUserModal.generatedLink} onFocus={(e) => e.target.select()} />
+                                    <button type="button" className="primary compact" onClick={copyGeneratedInvite}>{createUserModal.copied ? 'Copied!' : 'Copy link'}</button>
+                                </div>
+                                <small>When the user opens this link, they can enter their name and sign straight in.</small>
                             </label>
-                        )}
-                        <label className="payout-field">Password (optional)
-                            <input type="password" minLength={8} placeholder="Leave blank for Email OTP login" value={createUserModal.password} onChange={(e) => setCreateUserModal((prev) => prev ? { ...prev, password: e.target.value } : prev)} />
-                            <small>User can sign in immediately using Email OTP sent to their email.</small>
-                        </label>
-                        <div className="payout-dialog-actions">
-                            <button type="button" className="secondary" disabled={createUserModal.submitting} onClick={closeCreateUserModal}>Cancel</button>
-                            <button type="submit" className="primary" disabled={createUserModal.submitting}>
-                                {createUserModal.submitting ? 'Creating…' : createUserModal.role === 'admin' ? 'Create admin →' : 'Create editor →'}
-                            </button>
+                            <div className="payout-dialog-actions">
+                                <button type="button" className="secondary" onClick={() => setCreateUserModal((prev) => prev ? { ...prev, email: '', generatedLink: '', copied: false, error: '' } : prev)}>Invite another</button>
+                                <button type="button" className="primary" onClick={closeCreateUserModal}>Done</button>
+                            </div>
                         </div>
-                    </form>
+                    ) : (
+                        <form onSubmit={submitCreateUser}>
+                            {createUserModal.error && <div className="alert">{createUserModal.error}</div>}
+                            {createUserModal.mode === 'direct' && (
+                                <label className="payout-field">Full name
+                                    <input required autoFocus placeholder={createUserModal.role === 'admin' ? 'e.g. Karthik' : 'e.g. Arun Kumar'} value={createUserModal.name} onChange={(e) => setCreateUserModal((prev) => prev ? { ...prev, name: e.target.value } : prev)} />
+                                </label>
+                            )}
+                            <label className="payout-field">Email address
+                                <input type="email" required autoFocus={createUserModal.mode === 'invite'} placeholder="newuser@example.com" value={createUserModal.email} onChange={(e) => setCreateUserModal((prev) => prev ? { ...prev, email: e.target.value } : prev)} />
+                            </label>
+                            {createUserModal.mode === 'direct' && (
+                                <label className="payout-field">Phone / WhatsApp (optional)
+                                    <input type="tel" placeholder="919876543210" value={createUserModal.phone} onChange={(e) => setCreateUserModal((prev) => prev ? { ...prev, phone: e.target.value } : prev)} />
+                                </label>
+                            )}
+                            {createUserModal.role === 'editor' && (
+                                <label className="payout-field">Role type
+                                    <select value={createUserModal.roleType} onChange={(e) => setCreateUserModal((prev) => prev ? { ...prev, roleType: e.target.value } : prev)}>
+                                        <option value="Editor">Editor</option>
+                                        <option value="Designer">Designer</option>
+                                    </select>
+                                </label>
+                            )}
+                            {createUserModal.mode === 'direct' && (
+                                <label className="payout-field">Password (optional)
+                                    <input type="password" minLength={8} placeholder="Leave blank for Email OTP login" value={createUserModal.password} onChange={(e) => setCreateUserModal((prev) => prev ? { ...prev, password: e.target.value } : prev)} />
+                                    <small>User can sign in immediately using Email OTP sent to their email.</small>
+                                </label>
+                            )}
+                            {createUserModal.mode === 'invite' && (
+                                <small className="voice-hint">Generates a single-use invite link bound to this email and role (expires in 7 days).</small>
+                            )}
+                            <div className="payout-dialog-actions">
+                                <button type="button" className="secondary" disabled={createUserModal.submitting} onClick={closeCreateUserModal}>Cancel</button>
+                                <button type="submit" className="primary" disabled={createUserModal.submitting}>
+                                    {createUserModal.submitting ? 'Generating…' : createUserModal.mode === 'invite' ? 'Generate invite link →' : createUserModal.role === 'admin' ? 'Create admin →' : 'Create editor →'}
+                                </button>
+                            </div>
+                        </form>
+                    )}
                 </section>
             </div>
         )}
@@ -1705,13 +1874,20 @@ function AdminView({ onBusy, page, user, onUserUpdate, onNavigate }) {
 export default function App() {
     const [user, setUser] = useState(() => { try { return JSON.parse(localStorage.getItem('frameflow_user')); } catch { return null; } });
     const [page, setPage] = useState(() => window.location.hash.replace('#/', '') || 'dashboard');
+    const [inviteToken, setInviteToken] = useState(() => getInviteTokenFromHash());
     const [busy, setBusy] = useState(false);
     const [dark, setDark] = useState(() => { try { return localStorage.getItem('frameflow_theme') === 'dark'; } catch { return false; } });
+    useEffect(() => {
+        const onHashChange = () => setInviteToken(getInviteTokenFromHash());
+        window.addEventListener('hashchange', onHashChange);
+        return () => window.removeEventListener('hashchange', onHashChange);
+    }, []);
     useEffect(() => {
         document.body.classList.toggle('dark', dark);
         try { localStorage.setItem('frameflow_theme', dark ? 'dark' : 'light'); } catch { /* ignore storage errors */ }
     }, [dark]);
     useEffect(() => {
+        if (inviteToken) return;
         if (user?.role === 'editor' && !['marketplace', 'projects', 'wallet'].includes(page)) {
             setPage('marketplace');
             window.location.hash = '/marketplace';
@@ -1719,7 +1895,7 @@ export default function App() {
             setPage('dashboard');
             window.location.hash = '/dashboard';
         }
-    }, [user, page]);
+    }, [user, page, inviteToken]);
     const navigate = (next) => { setPage(next); window.location.hash = `/${next}` };
     const logout = () => { localStorage.removeItem('frameflow_token'); localStorage.removeItem('frameflow_user'); setUser(null) };
     useEffect(() => {
@@ -1731,6 +1907,26 @@ export default function App() {
         window.addEventListener('frameflow:unauthorized', onUnauthorized);
         return () => window.removeEventListener('frameflow:unauthorized', onUnauthorized);
     }, []);
+    if (inviteToken) {
+        return <InviteAccept
+            token={inviteToken}
+            currentUser={user}
+            onLogoutForInvite={logout}
+            onComplete={(next) => {
+                const startPage = next.role === 'editor' ? 'marketplace' : 'dashboard';
+                setInviteToken('');
+                setUser(next);
+                setPage(startPage);
+                window.location.hash = `/${startPage}`;
+            }}
+            onBackToLogin={() => {
+                const fallbackPage = user?.role === 'editor' ? 'marketplace' : 'dashboard';
+                setInviteToken('');
+                setPage(fallbackPage);
+                window.location.hash = user ? `/${fallbackPage}` : '';
+            }}
+        />;
+    }
     if (!user) return <Login onLogin={(next) => { const startPage = next.role === 'editor' ? 'marketplace' : 'dashboard'; setUser(next); setPage(startPage); window.location.hash = `/${startPage}`; }} />;
     return <Shell user={user} onLogout={logout} page={page} onNavigate={navigate} dark={dark} onToggleTheme={() => setDark((prev) => !prev)}>{busy && <div className="busy">Working…</div>}{user.role === 'admin' ? <AdminView onBusy={setBusy} page={page} user={user} onUserUpdate={setUser} onNavigate={navigate} /> : user.role === 'editor' ? <EditorView onBusy={setBusy} page={page} user={user} onNavigate={navigate} /> : <div><Header title="Client workspace" subtitle="View and approve assigned projects." /><div className="empty">Client project tools are ready for your posted projects.</div></div>}</Shell>;
 }

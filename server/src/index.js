@@ -9,7 +9,7 @@ import cron from 'node-cron';
 import path from 'path';
 import fs from 'fs';
 import crypto from 'crypto';
-import { User, PendingSignup, Project, Submission, WalletTransaction, Payout, ProjectMessage } from './models.js';
+import { User, PendingSignup, Project, Submission, WalletTransaction, Payout, ProjectMessage, UserInvite } from './models.js';
 import { sendEmail, sendWhatsApp, mailTransport } from './notifications.js';
 
 const app = express();
@@ -302,6 +302,143 @@ app.patch('/api/admin/admins/:id', auth(['admin']), async (req, res) => {
 app.post('/api/admin/editors', auth(['admin']), async (req, res, next) => {
     try {
         await createManagedUser(req, res, 'editor');
+    } catch (error) { next(error); }
+});
+
+app.get('/api/admin/invites', auth(['admin']), async (req, res) => {
+    const invites = await UserInvite.find({ usedAt: null, expiresAt: { $gt: new Date() } })
+        .select('-tokenHash')
+        .populate('invitedBy', 'name email')
+        .sort({ createdAt: -1 });
+    res.json(invites);
+});
+
+app.post('/api/admin/invites', auth(['admin']), async (req, res, next) => {
+    try {
+        const email = String(req.body.email || '').toLowerCase().trim();
+        const role = req.body.role === 'admin' ? 'admin' : req.body.role === 'editor' ? 'editor' : null;
+        if (!role || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+            return res.status(400).json({ message: 'Valid email address and role (admin or editor) are required' });
+        }
+        if (await User.findOne({ email })) {
+            return res.status(409).json({ message: 'An account with this email already exists' });
+        }
+
+        await UserInvite.deleteMany({ email, usedAt: null });
+
+        const rawToken = crypto.randomBytes(24).toString('hex');
+        const tokenHash = hashOtp(rawToken);
+        const roleType = role === 'editor' && req.body.roleType === 'Designer' ? 'Designer' : 'Editor';
+        const expiresAt = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000);
+
+        const invite = await UserInvite.create({
+            email,
+            role,
+            roleType,
+            tokenHash,
+            invitedBy: req.user.id,
+            expiresAt
+        });
+
+        const baseUrl = String(req.headers.origin || process.env.CLIENT_URL || 'http://localhost:5173').replace(/\/$/, '');
+        const inviteUrl = `${baseUrl}/#/invite?token=${rawToken}`;
+
+        let emailSent = false;
+        if (mailTransport()) {
+            try {
+                const roleLabel = role === 'admin' ? 'Admin' : roleType;
+                await sendEmail(
+                    email,
+                    `You're invited to FrameFlow (${roleLabel})`,
+                    `Hi,\n\nYou have been invited to join FrameFlow as ${role === 'admin' ? 'an Admin' : `a ${roleType}`}.\n\nOpen this invite link to create your account (valid for 7 days):\n${inviteUrl}\n\nAfter creating your account, you can sign in anytime using Email OTP.`
+                );
+                emailSent = true;
+            } catch (mailError) {
+                console.error('Invite email warning:', mailError?.message || mailError);
+            }
+        }
+
+        res.status(201).json({
+            invite: {
+                _id: invite._id,
+                email: invite.email,
+                role: invite.role,
+                roleType: invite.roleType,
+                expiresAt: invite.expiresAt,
+                createdAt: invite.createdAt
+            },
+            token: rawToken,
+            inviteUrl,
+            emailSent
+        });
+    } catch (error) { next(error); }
+});
+
+app.delete('/api/admin/invites/:id', auth(['admin']), async (req, res) => {
+    const removed = await UserInvite.findByIdAndDelete(req.params.id);
+    if (!removed) return res.status(404).json({ message: 'Invite not found' });
+    res.json({ message: 'Invite revoked' });
+});
+
+app.get('/api/auth/invite', async (req, res) => {
+    const rawToken = String(req.query.token || '').trim();
+    if (!rawToken) return res.status(400).json({ message: 'Invite token is required' });
+
+    const invite = await UserInvite.findOne({ tokenHash: hashOtp(rawToken) });
+    if (!invite) return res.status(404).json({ message: 'Invalid invite link' });
+    if (invite.usedAt) return res.status(410).json({ message: 'This invite link has already been used' });
+    if (invite.expiresAt < new Date()) return res.status(410).json({ message: 'This invite link has expired' });
+    if (await User.findOne({ email: invite.email })) {
+        return res.status(409).json({ message: 'An account with this email already exists. Sign in with Email OTP instead.' });
+    }
+
+    res.json({
+        email: invite.email,
+        role: invite.role,
+        roleType: invite.roleType,
+        expiresAt: invite.expiresAt
+    });
+});
+
+app.post('/api/auth/invite/accept', async (req, res, next) => {
+    try {
+        const rawToken = String(req.body.token || '').trim();
+        const name = String(req.body.name || '').trim();
+        const phone = String(req.body.phone || '').trim();
+        const rawPassword = String(req.body.password || '');
+
+        if (!rawToken || !name) {
+            return res.status(400).json({ message: 'Invite token and your full name are required' });
+        }
+        if (rawPassword && rawPassword.length < 8) {
+            return res.status(400).json({ message: 'Password must be at least 8 characters' });
+        }
+
+        const invite = await UserInvite.findOne({ tokenHash: hashOtp(rawToken) });
+        if (!invite) return res.status(404).json({ message: 'Invalid invite link' });
+        if (invite.usedAt) return res.status(410).json({ message: 'This invite link has already been used' });
+        if (invite.expiresAt < new Date()) return res.status(410).json({ message: 'This invite link has expired' });
+        if (await User.findOne({ email: invite.email })) {
+            return res.status(409).json({ message: 'An account with this email already exists. Sign in with Email OTP instead.' });
+        }
+
+        const passwordToHash = rawPassword || crypto.randomBytes(24).toString('hex');
+        const user = await User.create({
+            name,
+            email: invite.email,
+            phone: phone || undefined,
+            role: invite.role,
+            roleType: invite.role === 'editor' ? invite.roleType : 'Editor',
+            password: await bcrypt.hash(passwordToHash, 10),
+            active: true,
+            emailVerified: true
+        });
+
+        invite.usedAt = new Date();
+        await invite.save();
+
+        const token = jwt.sign({ id: user._id, role: user.role, name: user.name }, process.env.JWT_SECRET || 'dev-secret', { expiresIn: '7d' });
+        res.status(201).json({ token, user: { id: user._id, name: user.name, email: user.email, role: user.role } });
     } catch (error) { next(error); }
 });
 

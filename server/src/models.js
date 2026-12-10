@@ -72,6 +72,16 @@ const messageSchema = new mongoose.Schema({
     voiceNoteUrl: { type: String, default: null }
 }, { timestamps: true });
 
+const userInviteSchema = new mongoose.Schema({
+    email: { type: String, required: true, lowercase: true, trim: true, index: true },
+    role: { type: String, enum: ['admin', 'editor'], required: true },
+    roleType: { type: String, enum: ['Editor', 'Designer'], default: 'Editor' },
+    tokenHash: { type: String, required: true, unique: true },
+    invitedBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User', required: true },
+    expiresAt: { type: Date, required: true },
+    usedAt: { type: Date, default: null }
+}, { timestamps: true });
+
 export const User = mongoose.model('User', userSchema);
 export const PendingSignup = mongoose.model('PendingSignup', pendingSignupSchema);
 export const Project = mongoose.model('Project', projectSchema);
@@ -79,3 +89,4 @@ export const Submission = mongoose.model('Submission', submissionSchema);
 export const WalletTransaction = mongoose.model('WalletTransaction', transactionSchema);
 export const Payout = mongoose.model('Payout', payoutSchema);
 export const ProjectMessage = mongoose.model('ProjectMessage', messageSchema);
+export const UserInvite = mongoose.model('UserInvite', userInviteSchema);

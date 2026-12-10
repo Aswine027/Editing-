@@ -3806,3 +3806,105 @@ body:not(.dark) .stat:nth-child(6) {
     border-color: #343530;
     color: #edeee8;
 }
+
+.invite-mode-tabs {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 6px;
+    margin-top: 16px;
+    padding: 4px;
+    border-radius: 10px;
+    background: #f2f3ee;
+    border: 1px solid #e4e6df;
+}
+
+.invite-mode-tabs button {
+    border: 0;
+    border-radius: 7px;
+    padding: 8px 10px;
+    background: transparent;
+    color: #62685e;
+    font-size: 12px;
+    font-weight: 700;
+    cursor: pointer;
+}
+
+.invite-mode-tabs button.active {
+    background: #ffffff;
+    color: #171816;
+    box-shadow: 0 1px 3px rgba(0, 0, 0, .08);
+}
+
+.dark .invite-mode-tabs {
+    background: #181916;
+    border-color: #30312d;
+}
+
+.dark .invite-mode-tabs button {
+    color: #9fa399;
+}
+
+.dark .invite-mode-tabs button.active {
+    background: #2a2c26;
+    color: #edeee8;
+}
+
+.invite-link-result {
+    display: grid;
+    gap: 16px;
+    margin-top: 16px;
+}
+
+.invite-copy-row {
+    display: flex;
+    gap: 8px;
+    align-items: center;
+}
+
+.invite-copy-row input {
+    flex: 1;
+    min-width: 0;
+    font-size: 12px !important;
+    font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+
+.invite-summary-pill {
+    display: grid;
+    gap: 3px;
+    padding: 12px 14px;
+    border-radius: 10px;
+    background: #f5f7ef;
+    border: 1px solid #dde6c7;
+    margin: 12px 0;
+}
+
+.invite-summary-pill span,
+.invite-summary-pill small {
+    font-size: 12px;
+    color: #62685e;
+}
+
+.invite-summary-pill strong {
+    font-size: 14px;
+    color: #171816;
+    word-break: break-all;
+}
+
+.invite-accept-form {
+    display: grid;
+    gap: 14px;
+}
+
+.dark .invite-summary-pill {
+    background: #24291d;
+    border-color: #384426;
+}
+
+.dark .invite-summary-pill span,
+.dark .invite-summary-pill small {
+    color: #b4baa9;
+}
+
+.dark .invite-summary-pill strong {
+    color: #edf8d2;
+}
