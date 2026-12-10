@@ -2,7 +2,7 @@
     "name": "frameflow-server",
     "type": "module",
     "scripts": {
-        "dev": "nodemon src/index.js",
+        "dev": "nodemon --watch src --watch .env -e js,mjs,cjs,json,env src/index.js",
         "start": "node src/index.js",
         "seed": "node src/seed.js"
     },

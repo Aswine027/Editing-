@@ -9,14 +9,43 @@ import cron from 'node-cron';
 import path from 'path';
 import fs from 'fs';
 import crypto from 'crypto';
-import { User, Project, Submission, WalletTransaction, Payout } from './models.js';
+import { User, PendingSignup, Project, Submission, WalletTransaction, Payout, ProjectMessage } from './models.js';
 import { sendEmail, sendWhatsApp, mailTransport } from './notifications.js';
 
 const app = express();
+for (const method of ['get', 'post', 'patch', 'delete']) {
+    const orig = app[method].bind(app);
+    app[method] = (routePath, ...handlers) => orig(routePath, ...handlers.map((fn) =>
+        typeof fn === 'function' && fn.length < 4
+            ? (req, res, next) => Promise.resolve(fn(req, res, next)).catch(next)
+            : fn
+    ));
+}
 const isVercel = Boolean(process.env.VERCEL);
 
 const generateOtp = () => String(crypto.randomInt(100000, 1000000));
 const hashOtp = (otp) => crypto.createHash('sha256').update(String(otp)).digest('hex');
+const isValidSubmissionLink = (raw) => {
+    try {
+        const url = new URL((raw || '').trim());
+        if (!['http:', 'https:'].includes(url.protocol)) return false;
+        const host = url.hostname.toLowerCase();
+        const pathName = url.pathname || '';
+        const hasPathOrQuery = (pathName && pathName !== '/') || url.search.length > 1;
+        if (host === 'drive.google.com' || host === 'docs.google.com') {
+            return /^\/(file\/d\/|drive\/(u\/\d+\/)?folders\/|open)/i.test(pathName + url.search) || hasPathOrQuery;
+        }
+        if (['youtube.com', 'www.youtube.com', 'm.youtube.com'].includes(host)) {
+            return (pathName === '/watch' && url.searchParams.has('v')) || /^\/(shorts|embed|live)\/[^/]+/i.test(pathName);
+        }
+        if (host === 'youtu.be') {
+            return pathName.length > 1;
+        }
+        return false;
+    } catch {
+        return false;
+    }
+};
 
 const allowedOrigins = [
     process.env.CLIENT_URL,
@@ -31,6 +60,10 @@ if (!isVercel) {
     fs.mkdirSync(uploadDir, { recursive: true });
     app.use('/uploads', express.static(uploadDir));
 }
+const storage = isVercel
+    ? multer.memoryStorage()
+    : multer.diskStorage({ destination: uploadDir, filename: (_, file, cb) => cb(null, `${Date.now()}-${file.originalname.replace(/[^a-z0-9_.-]/gi, '_')}`) });
+const upload = multer({ storage, limits: { fileSize: (isVercel ? 4 : 8) * 1024 * 1024 } });
 app.use(async (req, res, next) => {
     try {
         await ensureReady();
@@ -52,12 +85,131 @@ const auth = (roles) => (req, res, next) => {
 
 app.post('/api/auth/login', async (req, res, next) => {
     try {
-        const { email, password, role } = req.body;
-        const user = await User.findOne({ email: email?.toLowerCase(), active: true });
-        if (!user || !(await bcrypt.compare(password || '', user.password))) return res.status(401).json({ message: 'Invalid email or password' });
+        const { email, role } = req.body;
+        const normalizedEmail = email?.toLowerCase().trim();
+        if (!normalizedEmail) return res.status(400).json({ message: 'Email address is required' });
+        const user = await User.findOne({ email: normalizedEmail, active: true });
+        if (!user) return res.status(404).json({ message: 'No active account found for this email' });
         if (role && ['admin', 'editor'].includes(role) && user.role !== role) return res.status(403).json({ message: `This account is not an ${role}` });
+        if (user.role === 'editor' && user.emailVerified === false) return res.status(403).json({ message: 'Please verify your email first' });
+        if (!mailTransport()) return res.status(503).json({ message: 'Email OTP is not configured. Set SMTP_HOST, SMTP_USER and SMTP_PASS.' });
+
+        const otp = generateOtp();
+        user.otpHash = hashOtp(otp);
+        user.otpExpires = new Date(Date.now() + 10 * 60 * 1000);
+        user.otpPurpose = 'login';
+        await user.save();
+
+        try {
+            await sendEmail(user.email, 'Your FrameFlow login OTP', `Your FrameFlow login verification code is ${otp}. It expires in 10 minutes.`);
+        } catch (mailError) {
+            user.otpHash = undefined;
+            user.otpExpires = undefined;
+            user.otpPurpose = undefined;
+            await user.save();
+            throw mailError;
+        }
+        res.json({ otpRequired: true, email: user.email, role: user.role, message: 'A 6-digit login OTP was sent to your email.' });
+    } catch (error) { next(error); }
+});
+
+app.post('/api/auth/login/otp/resend', async (req, res, next) => {
+    try {
+        if (!mailTransport()) return res.status(503).json({ message: 'Email OTP is not configured. Set SMTP_HOST, SMTP_USER and SMTP_PASS.' });
+        const normalizedEmail = req.body.email?.toLowerCase().trim();
+        const role = req.body.role;
+        const user = await User.findOne({ email: normalizedEmail, active: true });
+        if (!user) return res.status(404).json({ message: 'No active account found for this email' });
+        if (role && ['admin', 'editor'].includes(role) && user.role !== role) return res.status(403).json({ message: `This account is not an ${role}` });
+
+        const otp = generateOtp();
+        user.otpHash = hashOtp(otp);
+        user.otpExpires = new Date(Date.now() + 10 * 60 * 1000);
+        user.otpPurpose = 'login';
+        await user.save();
+
+        await sendEmail(user.email, 'Your FrameFlow login OTP', `Your FrameFlow login verification code is ${otp}. It expires in 10 minutes.`);
+        res.json({ message: 'A new 6-digit login OTP was sent to your email.' });
+    } catch (error) { next(error); }
+});
+
+app.post('/api/auth/login/otp/verify', async (req, res, next) => {
+    try {
+        const normalizedEmail = req.body.email?.toLowerCase().trim();
+        const { otp, role } = req.body;
+        const cleanOtp = String(otp || '').trim();
+        const user = await User.findOne({ email: normalizedEmail, active: true });
+        if (!user || !user.otpHash || !user.otpExpires) return res.status(400).json({ message: 'Request a new login OTP first' });
+        if (role && ['admin', 'editor'].includes(role) && user.role !== role) return res.status(403).json({ message: `This account is not an ${role}` });
+        if (user.otpPurpose !== 'login') return res.status(400).json({ message: 'Invalid OTP purpose' });
+        if (user.otpExpires < new Date()) return res.status(400).json({ message: 'OTP has expired. Request a new one.' });
+        if (hashOtp(cleanOtp) !== user.otpHash) return res.status(400).json({ message: 'Invalid OTP' });
+
+        user.otpHash = undefined;
+        user.otpExpires = undefined;
+        user.otpPurpose = undefined;
+        await user.save();
+
         const token = jwt.sign({ id: user._id, role: user.role, name: user.name }, process.env.JWT_SECRET || 'dev-secret', { expiresIn: '7d' });
         res.json({ token, user: { id: user._id, name: user.name, email: user.email, role: user.role } });
+    } catch (error) { next(error); }
+});
+
+app.post('/api/auth/password/forgot', async (req, res, next) => {
+    try {
+        const normalizedEmail = req.body.email?.toLowerCase().trim();
+        const role = req.body.role;
+        if (!normalizedEmail) return res.status(400).json({ message: 'Email address is required' });
+        if (!mailTransport()) return res.status(503).json({ message: 'Email OTP is not configured. Set SMTP_HOST, SMTP_USER and SMTP_PASS.' });
+
+        const user = await User.findOne({ email: normalizedEmail, active: true });
+        if (!user) return res.status(404).json({ message: 'No active account found for this email' });
+        if (role && ['admin', 'editor'].includes(role) && user.role !== role) {
+            return res.status(403).json({ message: `This account is not an ${role}` });
+        }
+
+        const otp = generateOtp();
+        user.otpHash = hashOtp(otp);
+        user.otpExpires = new Date(Date.now() + 10 * 60 * 1000);
+        user.otpPurpose = 'reset';
+        await user.save();
+
+        try {
+            await sendEmail(normalizedEmail, 'Reset your FrameFlow password', `Your FrameFlow password reset code is ${otp}. It expires in 10 minutes.`);
+        } catch (mailError) {
+            user.otpHash = undefined;
+            user.otpExpires = undefined;
+            user.otpPurpose = undefined;
+            await user.save();
+            throw mailError;
+        }
+        res.json({ message: 'A 6-digit password reset OTP was sent to your email.' });
+    } catch (error) { next(error); }
+});
+
+app.post('/api/auth/password/reset', async (req, res, next) => {
+    try {
+        const normalizedEmail = req.body.email?.toLowerCase().trim();
+        const cleanOtp = String(req.body.otp || '').trim();
+        const newPassword = req.body.newPassword || '';
+        if (!normalizedEmail || !cleanOtp || newPassword.length < 8) {
+            return res.status(400).json({ message: 'Email, 6-digit OTP and an 8-character password are required' });
+        }
+
+        const user = await User.findOne({ email: normalizedEmail, active: true });
+        if (!user || !user.otpHash || !user.otpExpires) return res.status(400).json({ message: 'Request a password reset OTP first' });
+        if (user.otpExpires < new Date()) return res.status(400).json({ message: 'OTP has expired. Request a new one.' });
+        if (user.otpPurpose !== 'reset') return res.status(400).json({ message: 'Invalid OTP purpose' });
+        if (hashOtp(cleanOtp) !== user.otpHash) return res.status(400).json({ message: 'Invalid OTP' });
+
+        user.password = await bcrypt.hash(newPassword, 10);
+        user.otpHash = undefined;
+        user.otpExpires = undefined;
+        user.otpPurpose = undefined;
+        if (user.role === 'editor') user.emailVerified = true;
+        await user.save();
+
+        res.json({ message: 'Password updated. You can now sign in with your new password.', role: user.role });
     } catch (error) { next(error); }
 });
 
@@ -84,6 +236,7 @@ app.post('/api/auth/admin/signup', async (req, res, next) => {
 
 app.get('/api/me', auth(), async (req, res) => {
     const user = await User.findById(req.user.id).select('-password');
+    if (!user) return res.status(401).json({ message: 'Session expired. Please sign in again.' });
     res.json(user);
 });
 
@@ -163,12 +316,18 @@ app.patch('/api/projects/:id', auth(['admin', 'client']), async (req, res) => {
 
 app.post('/api/projects/:id/claim', auth(['editor']), async (req, res, next) => {
     try {
+        const existing = await Project.findById(req.params.id);
+        if (!existing) return res.status(404).json({ message: 'Project not found' });
+        if (existing.deadline && new Date(existing.deadline) <= new Date()) {
+            return res.status(400).json({ message: 'This project deadline has already passed' });
+        }
+
         const project = await Project.findOneAndUpdate(
             { _id: req.params.id, status: 'Open', assignedEditor: null },
-            { $set: { status: 'In Progress', assignedEditor: req.user.id } },
+            { $set: { status: 'In Progress', assignedEditor: req.user.id, acceptedAt: new Date() } },
             { new: true }
         );
-        if (!project) return res.status(409).json({ message: 'This project was just claimed by another editor' });
+        if (!project) return res.status(409).json({ message: 'This project was just accepted by another editor' });
 
         const [editor, admins] = await Promise.all([
             User.findById(req.user.id).select('name email phone'),
@@ -176,7 +335,7 @@ app.post('/api/projects/:id/claim', auth(['editor']), async (req, res, next) => 
         ]);
 
         const editorName = editor?.name || 'An editor';
-        const deadline = new Date(project.deadline).toLocaleDateString('en-IN');
+        const deadline = new Date(project.deadline).toLocaleString('en-IN', { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' });
         const emailText = `Project claimed\n\nProject: ${project.name}\nClient: ${project.clientName}\nAmount: ₹${project.amount}\nDeadline: ${deadline}\nEditor: ${editorName}\nEditor email: ${editor?.email || 'Not available'}\nEditor phone: ${editor?.phone || 'Not available'}\n\nPlease open FrameFlow to track the project.`;
         const whatsappText = `FrameFlow: “${project.name}” was claimed by ${editorName} (${editor?.phone || editor?.email || 'editor'}). Deadline: ${deadline}. Amount: ₹${project.amount}.`;
 
@@ -193,11 +352,33 @@ app.post('/api/projects/:id/submissions', auth(['editor']), async (req, res, nex
     try {
         const project = await Project.findOne({ _id: req.params.id, assignedEditor: req.user.id });
         if (!project) return res.status(403).json({ message: 'You are not assigned to this project' });
-        if (!/^https?:\/\//i.test(req.body.link || '')) return res.status(400).json({ message: 'Enter a valid Drive or YouTube link' });
-        const submission = await Submission.create({ project: project._id, editor: req.user.id, link: req.body.link, status: 'Submitted' });
+        if (!['In Progress', 'Revision Requested'].includes(project.status)) {
+            return res.status(409).json({ message: 'This project has already been submitted for review' });
+        }
+        if (project.deadline && new Date() > new Date(project.deadline)) {
+            return res.status(400).json({ message: 'Submission time expired (00:00:00). Contact admin to extend the deadline.' });
+        }
+        const finalLink = (req.body.link || '').trim();
+        if (!isValidSubmissionLink(finalLink)) {
+            return res.status(400).json({ message: 'Only a valid Google Drive or YouTube video/folder link is allowed' });
+        }
+        const submission = await Submission.create({ project: project._id, editor: req.user.id, link: finalLink, status: 'Submitted' });
         project.status = 'Submitted';
+        project.adminApproved = false;
         await project.save();
-        await sendEmail(process.env.ADMIN_EMAIL, 'Project submission ready for review', `${project.name} was submitted for review`);
+
+        const [editor, admins] = await Promise.all([
+            User.findById(req.user.id).select('name email'),
+            User.find({ role: 'admin', active: true }).select('email phone')
+        ]);
+        const adminEmails = [...new Set([process.env.ADMIN_EMAIL, ...admins.map((a) => a.email)].filter(Boolean))];
+        const editorLabel = editor?.name || 'An editor';
+        const mailText = `New video submitted for review\n\nProject: ${project.name}\nClient: ${project.clientName}\nEditor: ${editorLabel} (${editor?.email || ''})\nFinal video link: ${finalLink}\n\nOpen FrameFlow Review queue to approve or request revisions.`;
+        await Promise.allSettled([
+            ...adminEmails.map((email) => sendEmail(email, `Ready for review: ${project.name}`, mailText)),
+            ...admins.map((admin) => sendWhatsApp(admin.phone, `FrameFlow: ${editorLabel} submitted "${project.name}" for review. Link: ${finalLink}`))
+        ]);
+
         res.status(201).json(submission);
     } catch (error) { next(error); }
 });
@@ -212,15 +393,32 @@ app.get('/api/submissions', auth(['admin', 'editor', 'client']), async (req, res
     res.json(await Submission.find(query).populate('project').populate('editor', 'name email').sort({ createdAt: -1 }));
 });
 
-app.patch('/api/submissions/:id/review', auth(['admin']), async (req, res, next) => {
+app.patch('/api/submissions/:id/review', auth(['admin']), upload.single('voiceNote'), async (req, res, next) => {
     try {
         const submission = await Submission.findById(req.params.id).populate('project').populate('editor');
         if (!submission) return res.status(404).json({ message: 'Submission not found' });
-        const { action, comment } = req.body;
+        const { action, comment, deadline } = req.body;
         if (action === 'revision') {
-            submission.status = 'Revision Requested'; submission.comment = comment || 'Please revise the project';
-            submission.project.status = 'Revision Requested'; submission.project.adminApproved = false;
-            await Promise.all([submission.save(), submission.project.save(), sendEmail(submission.editor.email, 'Revision requested', comment || 'Please revise the project'), sendWhatsApp(submission.editor.phone, `Revision requested for ${submission.project.name}: ${comment || ''}`)]);
+            const trimmedComment = (comment || '').trim();
+            if (!trimmedComment && !req.file) {
+                return res.status(400).json({ message: 'Record a voice message or enter rework notes' });
+            }
+            submission.status = 'Revision Requested';
+            submission.comment = trimmedComment || 'Voice rework instructions attached';
+            submission.voiceNoteUrl = req.file
+                ? (isVercel ? `data:${req.file.mimetype};base64,${req.file.buffer.toString('base64')}` : `/uploads/${req.file.filename}`)
+                : null;
+            submission.project.status = 'Revision Requested';
+            submission.project.adminApproved = false;
+            if (deadline) {
+                const parsedDeadline = new Date(deadline);
+                if (!Number.isNaN(parsedDeadline.getTime())) submission.project.deadline = parsedDeadline;
+            }
+            await Promise.all([submission.save(), submission.project.save()]);
+            await Promise.allSettled([
+                sendEmail(submission.editor?.email, `Rework requested: ${submission.project.name}`, `${submission.comment}\n\nOpen FrameFlow My projects to listen/view feedback and upload your updated edit.`),
+                sendWhatsApp(submission.editor?.phone, `Rework requested for ${submission.project.name}: ${submission.comment}`)
+            ]);
         } else if (action === 'approve') {
             submission.status = 'Approved'; submission.project.status = 'Admin Approved'; submission.project.adminApproved = true;
             await Promise.all([submission.save(), submission.project.save()]);
@@ -250,11 +448,6 @@ app.get('/api/wallet', auth(['editor']), async (req, res) => {
     res.json({ balance: credits - payouts, transactions, payments });
 });
 
-const storage = isVercel
-    ? multer.memoryStorage()
-    : multer.diskStorage({ destination: uploadDir, filename: (_, file, cb) => cb(null, `${Date.now()}-${file.originalname.replace(/[^a-z0-9_.-]/gi, '_')}`) });
-const upload = multer({ storage, limits: { fileSize: (isVercel ? 4 : 5) * 1024 * 1024 } });
-
 app.get('/api/admin/payments', auth(['admin']), async (req, res) => {
     const editors = await User.find({ role: 'editor' }).select('name email');
     const payments = await Promise.all(editors.map(async (editor) => {
@@ -268,15 +461,39 @@ app.get('/api/admin/payments', auth(['admin']), async (req, res) => {
 });
 
 app.post('/api/admin/payouts', auth(['admin']), upload.single('screenshot'), async (req, res, next) => {
+    const cleanupUploadedFile = async () => {
+        if (!isVercel && req.file?.path) {
+            await fs.promises.unlink(req.file.path).catch(() => undefined);
+        }
+    };
     try {
         const amount = Number(req.body.amount);
-        if (!req.file || !req.body.editorId || amount <= 0) return res.status(400).json({ message: 'Editor, amount and screenshot are required' });
+        const upiTransactionId = String(req.body.upiTransactionId || '').trim();
+        if (!req.file || !req.body.editorId || amount <= 0) {
+            await cleanupUploadedFile();
+            return res.status(400).json({ message: 'Editor, amount and screenshot are required' });
+        }
+        if (!req.file.mimetype?.startsWith('image/')) {
+            await cleanupUploadedFile();
+            return res.status(400).json({ message: 'Invalid payment screenshot file type' });
+        }
+        if (!/^\d{12}$/.test(upiTransactionId)) {
+            await cleanupUploadedFile();
+            return res.status(400).json({ message: 'Invalid payment screenshot: a valid 12-digit UPI transaction ID is required' });
+        }
+        if (await Payout.findOne({ upiTransactionId })) {
+            await cleanupUploadedFile();
+            return res.status(409).json({ message: 'Invalid: this UPI transaction ID has already been used' });
+        }
         const screenshotUrl = isVercel
             ? `data:${req.file.mimetype};base64,${req.file.buffer.toString('base64')}`
             : `/uploads/${req.file.filename}`;
-        const payout = await Payout.create({ editor: req.body.editorId, amount, screenshotUrl });
+        const payout = await Payout.create({ editor: req.body.editorId, amount, upiTransactionId, screenshotUrl });
         res.status(201).json(payout);
-    } catch (error) { next(error); }
+    } catch (error) {
+        await cleanupUploadedFile();
+        next(error);
+    }
 });
 
 app.delete('/api/admin/payouts/:id/screenshot', auth(['admin']), async (req, res, next) => {
@@ -317,13 +534,17 @@ app.get('/api/admin/dashboard', auth(['admin']), async (req, res) => {
 
 if (!isVercel) {
     cron.schedule('0 9 1 * *', async () => {
-        const editors = await User.find({ role: 'editor', active: true });
-        for (const editor of editors) {
-            const start = new Date(); start.setMonth(start.getMonth() - 1, 1); start.setHours(0, 0, 0, 0);
-            const end = new Date(start); end.setMonth(end.getMonth() + 1);
-            const projects = await Project.find({ assignedEditor: editor._id, status: 'Completed', updatedAt: { $gte: start, $lt: end } });
-            const total = projects.reduce((sum, project) => sum + project.amount, 0);
-            await sendEmail(editor.email, 'Your monthly pay slip', `Pay slip: ${projects.length} completed projects, total earned ₹${total}.`);
+        try {
+            const editors = await User.find({ role: 'editor', active: true });
+            for (const editor of editors) {
+                const start = new Date(); start.setMonth(start.getMonth() - 1, 1); start.setHours(0, 0, 0, 0);
+                const end = new Date(start); end.setMonth(end.getMonth() + 1);
+                const projects = await Project.find({ assignedEditor: editor._id, status: 'Completed', updatedAt: { $gte: start, $lt: end } });
+                const total = projects.reduce((sum, project) => sum + project.amount, 0);
+                await sendEmail(editor.email, 'Your monthly pay slip', `Pay slip: ${projects.length} completed projects, total earned ₹${total}.`);
+            }
+        } catch (err) {
+            console.error('Cron error:', err.message);
         }
     });
 }
@@ -332,39 +553,64 @@ app.post('/api/auth/editor/signup', async (req, res, next) => {
     try {
         const { name, email, password, phone } = req.body;
         const normalizedEmail = email?.toLowerCase().trim();
-        if (!mailTransport()) return res.status(503).json({ message: 'Email OTP is not configured. Set SMTP settings in server/.env.' });
         if (!name?.trim() || !normalizedEmail || !password || password.length < 8) {
             return res.status(400).json({ message: 'Name, email and an 8-character password are required' });
         }
         if (await User.findOne({ email: normalizedEmail })) {
             return res.status(409).json({ message: 'An account with this email already exists' });
         }
+        if (!mailTransport()) {
+            return res.status(503).json({ message: 'Email OTP is not configured. Set SMTP_HOST, SMTP_USER and SMTP_PASS.' });
+        }
         const otp = generateOtp();
-        const user = await User.create({
-            name: name.trim(), email: normalizedEmail, password: await bcrypt.hash(password, 10),
-            role: 'editor', phone: phone?.trim(), active: true, emailVerified: false,
-            otpHash: hashOtp(otp), otpExpires: new Date(Date.now() + 10 * 60 * 1000), otpPurpose: 'signup'
-        });
-        await sendEmail(normalizedEmail, 'Verify your FrameFlow editor account', `Your FrameFlow verification code is ${otp}. It expires in 10 minutes.`);
-        res.status(201).json({ message: 'Account created. Enter the OTP sent to your email.', userId: user._id });
+        const pending = await PendingSignup.findOneAndUpdate(
+            { email: normalizedEmail },
+            {
+                name: name.trim(),
+                email: normalizedEmail,
+                password: await bcrypt.hash(password, 10),
+                phone: phone?.trim(),
+                otpHash: hashOtp(otp),
+                otpExpires: new Date(Date.now() + 10 * 60 * 1000)
+            },
+            { upsert: true, new: true }
+        );
+        try {
+            await sendEmail(normalizedEmail, 'Verify your FrameFlow editor account', `Your FrameFlow verification code is ${otp}. It expires in 10 minutes.`);
+        } catch (mailError) {
+            await PendingSignup.deleteOne({ _id: pending._id });
+            throw mailError;
+        }
+        res.status(200).json({ message: 'Verification OTP sent to your email. Enter the code to create your account.' });
     } catch (error) { next(error); }
 });
 
 app.post('/api/auth/editor/otp/request', async (req, res, next) => {
     try {
-        if (!mailTransport()) return res.status(503).json({ message: 'Email OTP is not configured. Set SMTP settings in server/.env.' });
+        if (!mailTransport()) return res.status(503).json({ message: 'Email OTP is not configured. Set SMTP_HOST, SMTP_USER and SMTP_PASS.' });
         const normalizedEmail = req.body.email?.toLowerCase().trim();
         const purpose = req.body.purpose === 'signup' ? 'signup' : 'login';
+        const otp = generateOtp();
+
+        if (purpose === 'signup') {
+            if (await User.findOne({ email: normalizedEmail })) return res.status(409).json({ message: 'This email is already registered' });
+            const pending = await PendingSignup.findOne({ email: normalizedEmail });
+            if (!pending) return res.status(404).json({ message: 'No pending signup found. Please submit the signup form first.' });
+            pending.otpHash = hashOtp(otp);
+            pending.otpExpires = new Date(Date.now() + 10 * 60 * 1000);
+            await pending.save();
+            await sendEmail(normalizedEmail, 'Verify your FrameFlow editor account', `Your FrameFlow verification code is ${otp}. It expires in 10 minutes.`);
+            return res.json({ message: 'A new 6-digit verification code was sent to your email.' });
+        }
+
         const user = await User.findOne({ email: normalizedEmail, role: 'editor', active: true });
         if (!user) return res.status(404).json({ message: 'No active editor account found for this email' });
-        if (purpose === 'login' && !user.emailVerified) return res.status(403).json({ message: 'Verify your email first' });
-        if (purpose === 'signup' && user.emailVerified) return res.status(409).json({ message: 'This email is already verified' });
-        const otp = generateOtp();
+        if (!user.emailVerified) return res.status(403).json({ message: 'Verify your email first' });
         user.otpHash = hashOtp(otp);
         user.otpExpires = new Date(Date.now() + 10 * 60 * 1000);
-        user.otpPurpose = purpose;
+        user.otpPurpose = 'login';
         await user.save();
-        await sendEmail(normalizedEmail, purpose === 'signup' ? 'Verify your FrameFlow editor account' : 'Your FrameFlow login code', purpose === 'signup' ? `Your FrameFlow verification code is ${otp}. It expires in 10 minutes.` : `Your login code is ${otp}. It expires in 10 minutes.`);
+        await sendEmail(normalizedEmail, 'Your FrameFlow login code', `Your login code is ${otp}. It expires in 10 minutes.`);
         res.json({ message: 'A 6-digit login code was sent to your email.' });
     } catch (error) { next(error); }
 });
@@ -373,16 +619,42 @@ app.post('/api/auth/editor/otp/verify', async (req, res, next) => {
     try {
         const normalizedEmail = req.body.email?.toLowerCase().trim();
         const { otp, purpose = 'login' } = req.body;
+        const cleanOtp = String(otp || '').trim();
+
+        if (purpose === 'signup') {
+            const pending = await PendingSignup.findOne({ email: normalizedEmail });
+            if (!pending) return res.status(400).json({ message: 'No pending signup found. Please sign up again.' });
+            if (pending.otpExpires < new Date()) return res.status(400).json({ message: 'OTP has expired. Request a new one.' });
+            if (hashOtp(cleanOtp) !== pending.otpHash) return res.status(400).json({ message: 'Invalid OTP' });
+            if (await User.findOne({ email: normalizedEmail })) {
+                await PendingSignup.deleteOne({ _id: pending._id });
+                return res.status(409).json({ message: 'An account with this email already exists' });
+            }
+
+            const user = await User.create({
+                name: pending.name,
+                email: pending.email,
+                password: pending.password,
+                role: 'editor',
+                phone: pending.phone,
+                active: true,
+                emailVerified: true
+            });
+            await PendingSignup.deleteOne({ _id: pending._id });
+
+            const token = jwt.sign({ id: user._id, role: user.role, name: user.name }, process.env.JWT_SECRET || 'dev-secret', { expiresIn: '7d' });
+            return res.status(201).json({ token, user: { id: user._id, name: user.name, email: user.email, role: user.role } });
+        }
+
         const user = await User.findOne({ email: normalizedEmail, role: 'editor', active: true });
         if (!user || !user.otpHash || !user.otpExpires) return res.status(400).json({ message: 'Request a new OTP first' });
         if (user.otpExpires < new Date()) return res.status(400).json({ message: 'OTP has expired. Request a new one.' });
         if (user.otpPurpose !== purpose) return res.status(400).json({ message: 'Invalid OTP purpose' });
-        if (hashOtp(String(otp || '')) !== user.otpHash) return res.status(400).json({ message: 'Invalid OTP' });
+        if (hashOtp(cleanOtp) !== user.otpHash) return res.status(400).json({ message: 'Invalid OTP' });
 
         user.otpHash = undefined;
         user.otpExpires = undefined;
         user.otpPurpose = undefined;
-        if (purpose === 'signup') user.emailVerified = true;
         await user.save();
 
         const token = jwt.sign({ id: user._id, role: user.role, name: user.name }, process.env.JWT_SECRET || 'dev-secret', { expiresIn: '7d' });
@@ -390,10 +662,47 @@ app.post('/api/auth/editor/otp/verify', async (req, res, next) => {
     } catch (error) { next(error); }
 });
 
+app.get('/api/projects/:id/messages', auth(['admin', 'editor']), async (req, res) => {
+    const project = await Project.findById(req.params.id).select('assignedEditor');
+    if (!project) return res.status(404).json({ message: 'Project not found' });
+    if (req.user.role === 'editor' && String(project.assignedEditor) !== String(req.user.id)) {
+        return res.status(403).json({ message: 'Access denied' });
+    }
+    const messages = await ProjectMessage.find({ project: project._id }).populate('sender', 'name role').sort({ createdAt: 1 });
+    res.json(messages);
+});
+
+app.post('/api/projects/:id/messages', auth(['admin', 'editor']), upload.single('voiceNote'), async (req, res) => {
+    const project = await Project.findById(req.params.id).select('assignedEditor name');
+    if (!project) return res.status(404).json({ message: 'Project not found' });
+    if (!project.assignedEditor) return res.status(400).json({ message: 'An editor must accept this project before private chat starts' });
+    if (req.user.role === 'editor' && String(project.assignedEditor) !== String(req.user.id)) {
+        return res.status(403).json({ message: 'Access denied' });
+    }
+    const text = String(req.body.text || '').trim();
+    if (!text && !req.file) {
+        return res.status(400).json({ message: 'Type a message or record a voice note' });
+    }
+    const voiceNoteUrl = req.file
+        ? (isVercel ? `data:${req.file.mimetype};base64,${req.file.buffer.toString('base64')}` : `/uploads/${req.file.filename}`)
+        : null;
+    const message = await ProjectMessage.create({
+        project: project._id,
+        sender: req.user.id,
+        senderRole: req.user.role,
+        text,
+        voiceNoteUrl
+    });
+    res.status(201).json(await ProjectMessage.findById(message._id).populate('sender', 'name role'));
+});
+
 app.delete('/api/projects/:id', auth(['admin']), async (req, res) => {
     const project = await Project.findByIdAndDelete(req.params.id);
     if (!project) return res.status(404).json({ message: 'Project not found' });
-    await Submission.deleteMany({ project: req.params.id });
+    await Promise.all([
+        Submission.deleteMany({ project: req.params.id }),
+        ProjectMessage.deleteMany({ project: req.params.id })
+    ]);
     res.json({ message: 'Project deleted' });
 });
 
@@ -405,11 +714,23 @@ app.use((error, req, res, next) => {
 const port = process.env.PORT || 5000;
 let mongoServer = null;
 let readyPromise = null;
+let listenersRegistered = false;
+
+if (!listenersRegistered) {
+    listenersRegistered = true;
+    mongoose.connection.on('error', (err) => {
+        console.error('MongoDB connection error:', err?.message || err);
+        readyPromise = null;
+    });
+    mongoose.connection.on('disconnected', () => {
+        readyPromise = null;
+    });
+}
 
 async function initializeServer() {
     if (mongoose.connection.readyState !== 1) {
         try {
-            await mongoose.connect(process.env.MONGODB_URI || 'mongodb://127.0.0.1:27017/frameflow', { serverSelectionTimeoutMS: 5000 });
+            await mongoose.connect(process.env.MONGODB_URI || 'mongodb://127.0.0.1:27017/frameflow', { serverSelectionTimeoutMS: 10000, family: 4 });
             console.log('Connected to MongoDB');
         } catch (error) {
             if (isVercel) throw error;
@@ -428,28 +749,18 @@ async function initializeServer() {
         await admin.save();
     }
     if (!admin) {
-        admin = await User.create({
+        await User.create({
             name: 'Aswin',
             email: adminEmail,
             password: await bcrypt.hash('Aswin@2005', 10),
             role: 'admin',
             phone: '919000000001'
         });
-
-        const clientPassword = await bcrypt.hash('Password123!', 10);
-        const client = await User.create({ name: 'Demo Client', email: 'client@frameflow.test', password: clientPassword, role: 'client', phone: '919000000002' });
-        const arun = await User.create({ name: 'Arun Editor', email: 'arun@frameflow.test', password: clientPassword, role: 'editor', phone: '919000000003', emailVerified: true });
-        await User.create({ name: 'Priya Editor', email: 'priya@frameflow.test', password: clientPassword, role: 'editor', phone: '919000000004', emailVerified: true });
-
-        await Project.insertMany([
-            { name: 'Brand Reel — July', clientName: 'Northstar Foods', footageLink: 'https://drive.google.com/', referenceLink: 'https://youtube.com/', amount: 6500, description: 'Create a fast, energetic 30-second brand reel with clean motion cuts and captions.', deadline: new Date(Date.now() + 4 * 86400000), status: 'Open', createdBy: admin._id },
-            { name: 'Podcast Launch Teaser', clientName: 'Studio 11', footageLink: 'https://drive.google.com/', referenceLink: 'https://youtube.com/', amount: 4200, description: 'Turn interview excerpts into a polished 45-second launch teaser.', deadline: new Date(Date.now() + 7 * 86400000), status: 'Open', createdBy: client._id },
-            { name: 'Founder Story Edit', clientName: 'Lumina Labs', footageLink: 'https://drive.google.com/', referenceLink: 'https://youtube.com/', amount: 8000, description: 'A cinematic 90-second founder story with tasteful music and branded titles.', deadline: new Date(Date.now() + 6 * 86400000), status: 'In Progress', createdBy: admin._id, assignedEditor: arun._id }
-        ]);
     }
 }
 
 function ensureReady() {
+    if (mongoose.connection.readyState === 1) return Promise.resolve();
     if (!readyPromise) {
         readyPromise = initializeServer().catch((error) => {
             readyPromise = null;
@@ -460,7 +771,12 @@ function ensureReady() {
 }
 
 if (!isVercel) {
-    await ensureReady();
+    process.on('unhandledRejection', (err) => console.error('Unhandled rejection:', err));
+    try {
+        await ensureReady();
+    } catch (error) {
+        console.error('Startup DB init warning:', error.message);
+    }
     app.listen(port, () => console.log(`FrameFlow API listening on port ${port}`));
 
     process.on('SIGINT', async () => {
