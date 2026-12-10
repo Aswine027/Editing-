@@ -394,15 +394,36 @@ function Login({ onLogin }) {
 
 function Shell({ user, onLogout, page, onNavigate, dark, onToggleTheme, children }) {
     const items = user.role === 'admin'
-        ? [['dashboard', '◫', 'Dashboard'], ['projects', '▣', 'Projects'], ['review', '✓', 'Review queue'], ['editors', '♙', 'Editors'], ['payments', '₹', 'Payments'], ['settings', '⚙', 'Admin details']]
+        ? [['dashboard', '◫', 'Dashboard', 'Home'], ['projects', '▣', 'Projects', 'Projects'], ['review', '✓', 'Review queue', 'Review'], ['editors', '♙', 'Editors', 'Editors'], ['payments', '₹', 'Payments', 'Payouts'], ['settings', '⚙', 'Admin details', 'Admins']]
         : user.role === 'editor'
-            ? [['marketplace', '◫', 'Marketplace'], ['projects', '▣', 'My projects'], ['wallet', '◉', 'Wallet']]
-            : [['dashboard', '◫', 'Dashboard'], ['projects', '▣', 'Projects'], ['review', '✓', 'Approvals']];
+            ? [['marketplace', '◫', 'Marketplace', 'Market'], ['projects', '▣', 'My projects', 'Projects'], ['wallet', '◉', 'Wallet', 'Wallet']]
+            : [['dashboard', '◫', 'Dashboard', 'Home'], ['projects', '▣', 'Projects', 'Projects'], ['review', '✓', 'Approvals', 'Approvals']];
     return <div className="app-shell">
         <aside className="sidebar"><div className="brand"><span className="brand-mark small">F</span><strong>FrameFlow</strong></div>
-            <nav>{items.map(([key, icon, label]) => <button key={key} className={page === key ? 'active' : ''} onClick={() => onNavigate(key)}><span>{icon}</span>{label}</button>)}</nav>
+            <nav>{items.map(([key, icon, label, shortLabel]) => (
+                <button key={key} className={page === key ? 'active' : ''} onClick={() => onNavigate(key)}>
+                    <span className="nav-icon">{icon}</span>
+                    <em className="nav-label-full">{label}</em>
+                    <em className="nav-label-short">{shortLabel}</em>
+                </button>
+            ))}</nav>
             <div className="sidebar-bottom"><button className="theme-button" onClick={onToggleTheme}>{dark ? '☀' : '◐'} <span>{dark ? 'Light mode' : 'Dark mode'}</span></button><div className="profile"><div className="avatar">{user.name?.charAt(0)}</div><div><strong>{user.name}</strong><small>{user.role}</small></div><button onClick={onLogout}>↪</button></div></div>
-        </aside><main className="main">{children}</main>
+        </aside><main className="main">
+            <div className="mobile-topbar">
+                <div className="mobile-topbar-brand">
+                    <span className="brand-mark small">F</span>
+                    <div>
+                        <strong>FrameFlow</strong>
+                        <small>{user.name} · {user.role}</small>
+                    </div>
+                </div>
+                <div className="mobile-topbar-actions">
+                    <button type="button" className="mobile-icon-btn" aria-label="Toggle theme" onClick={onToggleTheme}>{dark ? '☀' : '◐'}</button>
+                    <button type="button" className="mobile-icon-btn" aria-label="Sign out" onClick={onLogout}>↪</button>
+                </div>
+            </div>
+            {children}
+        </main>
     </div>;
 }
 
