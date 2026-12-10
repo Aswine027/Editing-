@@ -213,25 +213,8 @@ app.post('/api/auth/password/reset', async (req, res, next) => {
     } catch (error) { next(error); }
 });
 
-app.post('/api/auth/admin/signup', async (req, res, next) => {
-    try {
-        const { name, email, password, phone, signupCode } = req.body;
-        const normalizedEmail = email?.toLowerCase().trim();
-        if (!process.env.ADMIN_SIGNUP_CODE || signupCode !== process.env.ADMIN_SIGNUP_CODE) {
-            return res.status(403).json({ message: 'A valid admin signup code is required' });
-        }
-        if (!name?.trim() || !normalizedEmail || !password || password.length < 8) {
-            return res.status(400).json({ message: 'Name, email and an 8-character password are required' });
-        }
-        if (await User.findOne({ email: normalizedEmail })) {
-            return res.status(409).json({ message: 'An account with this email already exists' });
-        }
-        await User.create({
-            name: name.trim(), email: normalizedEmail, password: await bcrypt.hash(password, 10),
-            role: 'admin', phone: phone?.trim(), active: true, emailVerified: true
-        });
-        res.status(201).json({ message: 'Admin account created. You can now sign in.' });
-    } catch (error) { next(error); }
+app.post('/api/auth/admin/signup', async (req, res) => {
+    res.status(403).json({ message: 'Public signup is disabled. Ask an existing admin to create your account.' });
 });
 
 app.get('/api/me', auth(), async (req, res) => {
@@ -600,40 +583,8 @@ if (!isVercel) {
     });
 }
 
-app.post('/api/auth/editor/signup', async (req, res, next) => {
-    try {
-        const { name, email, password, phone } = req.body;
-        const normalizedEmail = email?.toLowerCase().trim();
-        if (!name?.trim() || !normalizedEmail || !password || password.length < 8) {
-            return res.status(400).json({ message: 'Name, email and an 8-character password are required' });
-        }
-        if (await User.findOne({ email: normalizedEmail })) {
-            return res.status(409).json({ message: 'An account with this email already exists' });
-        }
-        if (!mailTransport()) {
-            return res.status(503).json({ message: 'Email OTP is not configured. Set SMTP_HOST, SMTP_USER and SMTP_PASS.' });
-        }
-        const otp = generateOtp();
-        const pending = await PendingSignup.findOneAndUpdate(
-            { email: normalizedEmail },
-            {
-                name: name.trim(),
-                email: normalizedEmail,
-                password: await bcrypt.hash(password, 10),
-                phone: phone?.trim(),
-                otpHash: hashOtp(otp),
-                otpExpires: new Date(Date.now() + 10 * 60 * 1000)
-            },
-            { upsert: true, new: true }
-        );
-        try {
-            await sendEmail(normalizedEmail, 'Verify your FrameFlow editor account', `Your FrameFlow verification code is ${otp}. It expires in 10 minutes.`);
-        } catch (mailError) {
-            await PendingSignup.deleteOne({ _id: pending._id });
-            throw mailError;
-        }
-        res.status(200).json({ message: 'Verification OTP sent to your email. Enter the code to create your account.' });
-    } catch (error) { next(error); }
+app.post('/api/auth/editor/signup', async (req, res) => {
+    res.status(403).json({ message: 'Public signup is disabled. Ask an existing admin to create your account.' });
 });
 
 app.post('/api/auth/editor/otp/request', async (req, res, next) => {
@@ -641,18 +592,10 @@ app.post('/api/auth/editor/otp/request', async (req, res, next) => {
         if (!mailTransport()) return res.status(503).json({ message: 'Email OTP is not configured. Set SMTP_HOST, SMTP_USER and SMTP_PASS.' });
         const normalizedEmail = req.body.email?.toLowerCase().trim();
         const purpose = req.body.purpose === 'signup' ? 'signup' : 'login';
-        const otp = generateOtp();
-
         if (purpose === 'signup') {
-            if (await User.findOne({ email: normalizedEmail })) return res.status(409).json({ message: 'This email is already registered' });
-            const pending = await PendingSignup.findOne({ email: normalizedEmail });
-            if (!pending) return res.status(404).json({ message: 'No pending signup found. Please submit the signup form first.' });
-            pending.otpHash = hashOtp(otp);
-            pending.otpExpires = new Date(Date.now() + 10 * 60 * 1000);
-            await pending.save();
-            await sendEmail(normalizedEmail, 'Verify your FrameFlow editor account', `Your FrameFlow verification code is ${otp}. It expires in 10 minutes.`);
-            return res.json({ message: 'A new 6-digit verification code was sent to your email.' });
+            return res.status(403).json({ message: 'Public signup is disabled. Ask an existing admin to create your account.' });
         }
+        const otp = generateOtp();
 
         const user = await User.findOne({ email: normalizedEmail, role: 'editor', active: true });
         if (!user) return res.status(404).json({ message: 'No active editor account found for this email' });
@@ -673,28 +616,7 @@ app.post('/api/auth/editor/otp/verify', async (req, res, next) => {
         const cleanOtp = String(otp || '').trim();
 
         if (purpose === 'signup') {
-            const pending = await PendingSignup.findOne({ email: normalizedEmail });
-            if (!pending) return res.status(400).json({ message: 'No pending signup found. Please sign up again.' });
-            if (pending.otpExpires < new Date()) return res.status(400).json({ message: 'OTP has expired. Request a new one.' });
-            if (hashOtp(cleanOtp) !== pending.otpHash) return res.status(400).json({ message: 'Invalid OTP' });
-            if (await User.findOne({ email: normalizedEmail })) {
-                await PendingSignup.deleteOne({ _id: pending._id });
-                return res.status(409).json({ message: 'An account with this email already exists' });
-            }
-
-            const user = await User.create({
-                name: pending.name,
-                email: pending.email,
-                password: pending.password,
-                role: 'editor',
-                phone: pending.phone,
-                active: true,
-                emailVerified: true
-            });
-            await PendingSignup.deleteOne({ _id: pending._id });
-
-            const token = jwt.sign({ id: user._id, role: user.role, name: user.name }, process.env.JWT_SECRET || 'dev-secret', { expiresIn: '7d' });
-            return res.status(201).json({ token, user: { id: user._id, name: user.name, email: user.email, role: user.role } });
+            return res.status(403).json({ message: 'Public signup is disabled. Ask an existing admin to create your account.' });
         }
 
         const user = await User.findOne({ email: normalizedEmail, role: 'editor', active: true });

@@ -242,7 +242,7 @@ const getTimeGreeting = () => {
 function Login({ onLogin }) {
     const [role, setRole] = useState('admin');
     const [flow, setFlow] = useState('login');
-    const [form, setForm] = useState({ name: '', email: '', password: '', confirmPassword: '', phone: '', signupCode: '', otp: '' });
+    const [form, setForm] = useState({ email: '', otp: '' });
     const [error, setError] = useState('');
     const [notice, setNotice] = useState('');
     const [busy, setBusy] = useState(false);
@@ -259,48 +259,12 @@ function Login({ onLogin }) {
         setNotice('');
         setBusy(true);
         try {
-            if (flow === 'forgot') {
-                const data = await api('/api/auth/password/forgot', { method: 'POST', body: JSON.stringify({ email: form.email, role }) });
-                setForm((prev) => ({ ...prev, otp: '', password: '', confirmPassword: '' }));
-                setFlow('reset');
-                setNotice(data.message);
-                return;
-            }
-            if (flow === 'reset') {
-                if (form.password !== form.confirmPassword) {
-                    setError('Passwords do not match');
-                    return;
-                }
-                const data = await api('/api/auth/password/reset', { method: 'POST', body: JSON.stringify({ email: form.email, otp: form.otp, newPassword: form.password }) });
-                if (data.role && ['admin', 'editor'].includes(data.role)) setRole(data.role);
-                setForm((prev) => ({ ...prev, otp: '', password: '', confirmPassword: '' }));
-                setFlow('login');
-                setNotice(data.message);
-                return;
-            }
             if (flow === 'loginVerify') {
                 const data = await api('/api/auth/login/otp/verify', { method: 'POST', body: JSON.stringify({ email: form.email, otp: form.otp, role }) });
                 localStorage.setItem('frameflow_token', data.token);
                 localStorage.setItem('frameflow_user', JSON.stringify(data.user));
                 onLogin(data.user);
                 return;
-            }
-            if (flow === 'verify') {
-                const data = await api('/api/auth/editor/otp/verify', { method: 'POST', body: JSON.stringify({ email: form.email, otp: form.otp, purpose: 'signup' }) });
-                localStorage.setItem('frameflow_token', data.token);
-                localStorage.setItem('frameflow_user', JSON.stringify(data.user));
-                onLogin(data.user);
-                return;
-            }
-            if (flow === 'signup') {
-                if (role === 'editor') {
-                    const data = await api('/api/auth/editor/signup', { method: 'POST', body: JSON.stringify(form) });
-                    setForm((prev) => ({ ...prev, otp: '' }));
-                    setFlow('verify');
-                    setNotice(data.message);
-                    return;
-                }
-                await api('/api/auth/admin/signup', { method: 'POST', body: JSON.stringify(form) });
             }
             const data = await api('/api/auth/login', { method: 'POST', body: JSON.stringify({ email: form.email, role }) });
             if (data.otpRequired) {
@@ -316,24 +280,6 @@ function Login({ onLogin }) {
         finally { setBusy(false); }
     };
 
-    const resendSignupCode = async () => {
-        setError('');
-        setNotice('');
-        try {
-            const data = await api('/api/auth/editor/otp/request', { method: 'POST', body: JSON.stringify({ email: form.email, purpose: 'signup' }) });
-            setNotice(data.message);
-        } catch (err) { setError(err.message); }
-    };
-
-    const resendResetCode = async () => {
-        setError('');
-        setNotice('');
-        try {
-            const data = await api('/api/auth/password/forgot', { method: 'POST', body: JSON.stringify({ email: form.email, role }) });
-            setNotice(data.message);
-        } catch (err) { setError(err.message); }
-    };
-
     const resendLoginCode = async () => {
         setError('');
         setNotice('');
@@ -343,9 +289,9 @@ function Login({ onLogin }) {
         } catch (err) { setError(err.message); }
     };
 
-    const eyebrow = flow === 'login' ? 'WELCOME BACK' : flow === 'loginVerify' ? 'LOGIN VERIFICATION' : flow === 'verify' ? 'EMAIL VERIFICATION' : flow === 'forgot' || flow === 'reset' ? 'PASSWORD RECOVERY' : 'JOIN FRAMEFLOW';
-    const heading = flow === 'login' ? 'Sign in with Email OTP' : flow === 'loginVerify' ? 'Enter login OTP' : flow === 'verify' ? 'Verify your email' : flow === 'forgot' ? 'Forgot your password?' : flow === 'reset' ? 'Create a new password' : 'Create your account';
-    const submitLabel = flow === 'verify' ? 'Verify email' : flow === 'loginVerify' ? 'Verify & Sign in' : flow === 'forgot' ? 'Send reset OTP' : flow === 'reset' ? 'Reset password' : flow === 'signup' ? `Create ${role} account` : 'Send login OTP';
+    const eyebrow = flow === 'loginVerify' ? 'LOGIN VERIFICATION' : 'WELCOME BACK';
+    const heading = flow === 'loginVerify' ? 'Enter login OTP' : 'Sign in with Email OTP';
+    const submitLabel = flow === 'loginVerify' ? 'Verify & Sign in' : 'Send login OTP';
 
     return <div className="login-shell">
         <section className="login-visual"><div className="brand-mark">F</div><div><p className="eyebrow">PRIVATE CREATOR NETWORK</p><h1>Great edits deserve<br />a great workflow.</h1><p>Claim, create, review and get paid — all in one focused workspace.</p></div></section>
@@ -354,39 +300,20 @@ function Login({ onLogin }) {
                 <div className="mobile-brand"><span className="brand-mark small">F</span><strong>FrameFlow</strong></div>
                 <p className="eyebrow">{eyebrow}</p>
                 <h2>{heading}</h2>
-                {['login', 'signup', 'forgot'].includes(flow) && <div className="role-selector" aria-label="Account type">
+                {flow === 'login' && <div className="role-selector" aria-label="Account type">
                     <button type="button" className={role === 'admin' ? 'active' : ''} onClick={() => selectRole('admin')}><span>♙</span> Admin</button>
                     <button type="button" className={role === 'editor' ? 'active' : ''} onClick={() => selectRole('editor')}><span>▶</span> Editor</button>
                 </div>}
                 {error && <div className="alert">{error}</div>}
                 {notice && <div className="login-notice" role="status">{notice}</div>}
-                {flow === 'signup' && <>
-                    <label>Full name<input autoComplete="name" value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} required /></label>
-                    <label>Phone number (optional)<input type="tel" autoComplete="tel" value={form.phone} onChange={(e) => setForm({ ...form, phone: e.target.value })} /></label>
-                </>}
-                {(flow === 'login' || flow === 'signup' || flow === 'forgot') && (
-                    <label>Email address<input type="email" autoComplete="email" value={form.email} onChange={(e) => setForm({ ...form, email: e.target.value })} required />{flow === 'login' && <span className="field-hint">No password needed — we will send a 6-digit OTP to your email.</span>}{flow === 'forgot' && <span className="field-hint">Resetting password for your {role} account.</span>}</label>
+                {flow === 'login' && (
+                    <label>Email address<input type="email" autoComplete="email" value={form.email} onChange={(e) => setForm({ ...form, email: e.target.value })} required /><span className="field-hint">No password needed — we will send a 6-digit OTP to your email.</span></label>
                 )}
-                {flow === 'signup' && <>
-                    <label>
-                        <span>Password</span>
-                        <input type="password" autoComplete="new-password" minLength={8} value={form.password} onChange={(e) => setForm({ ...form, password: e.target.value })} required />
-                    </label>
-                    {role === 'admin' && <label>Admin invitation code<input type="password" autoComplete="off" value={form.signupCode} onChange={(e) => setForm({ ...form, signupCode: e.target.value })} required /><span className="field-hint">Get this code from your workspace owner.</span></label>}
-                </>}
-                {(flow === 'verify' || flow === 'loginVerify') && <label>6-digit code<input inputMode="numeric" autoComplete="one-time-code" autoFocus pattern="[0-9]{6}" maxLength={6} value={form.otp} onChange={(e) => setForm({ ...form, otp: e.target.value.replace(/\D/g, '').slice(0, 6) })} required /></label>}
-                {flow === 'reset' && <>
-                    <label>6-digit OTP<input inputMode="numeric" autoComplete="one-time-code" pattern="[0-9]{6}" maxLength={6} value={form.otp} onChange={(e) => setForm({ ...form, otp: e.target.value.replace(/\D/g, '').slice(0, 6) })} required /></label>
-                    <label>New password<input type="password" autoComplete="new-password" minLength={8} value={form.password} onChange={(e) => setForm({ ...form, password: e.target.value })} required /></label>
-                    <label>Confirm password<input type="password" autoComplete="new-password" minLength={8} value={form.confirmPassword} onChange={(e) => setForm({ ...form, confirmPassword: e.target.value })} required /></label>
-                </>}
+                {flow === 'loginVerify' && <label>6-digit code<input inputMode="numeric" autoComplete="one-time-code" autoFocus pattern="[0-9]{6}" maxLength={6} value={form.otp} onChange={(e) => setForm({ ...form, otp: e.target.value.replace(/\D/g, '').slice(0, 6) })} required /></label>}
                 <button className="primary full" type="submit" disabled={busy}>{busy ? 'Please wait…' : submitLabel} <span>→</span></button>
-                {flow === 'verify' && <button className="login-text-button" type="button" onClick={resendSignupCode}>Resend verification code</button>}
                 {flow === 'loginVerify' && <button className="login-text-button" type="button" onClick={resendLoginCode}>Resend login OTP</button>}
-                {flow === 'reset' && <button className="login-text-button" type="button" onClick={resendResetCode}>Resend reset OTP</button>}
-                {(flow === 'login' || flow === 'signup') && <p className="login-hint">{flow === 'login' ? 'New to FrameFlow?' : 'Already registered?'} <button className="login-text-button" type="button" onClick={() => { setFlow(flow === 'login' ? 'signup' : 'login'); setError(''); setNotice(''); }}>{flow === 'login' ? 'Create account' : 'Sign in'}</button></p>}
-                {flow === 'verify' && <p className="login-hint">Code sent to {form.email}. <button className="login-text-button" type="button" onClick={() => { setFlow('signup'); setError(''); setNotice(''); }}>Back</button></p>}
-                {(flow === 'forgot' || flow === 'reset' || flow === 'loginVerify') && <p className="login-hint">{flow === 'reset' || flow === 'loginVerify' ? `OTP sent to ${form.email}. ` : 'Remembered your password? '}<button className="login-text-button" type="button" onClick={() => { setFlow('login'); setError(''); setNotice(''); }}>Back to sign in</button></p>}
+                {flow === 'login' && <p className="login-hint">Accounts are created by your workspace Admin.</p>}
+                {flow === 'loginVerify' && <p className="login-hint">OTP sent to {form.email}. <button className="login-text-button" type="button" onClick={() => { setFlow('login'); setError(''); setNotice(''); }}>Back to sign in</button></p>}
             </form>
         </section>
     </div>;
@@ -1444,7 +1371,7 @@ function AdminView({ onBusy, page, user, onUserUpdate, onNavigate }) {
     return <>
         {error && <div className="alert page-alert">{error}</div>}
         {accountNotice && <div className="login-notice page-alert admin-notice-banner" role="status"><span>✓ {accountNotice}</span><button type="button" className="notice-dismiss" aria-label="Dismiss notice" onClick={() => setAccountNotice('')}>×</button></div>}
-        {page === 'dashboard' && <><Header title={`${getTimeGreeting()}, ${user?.name || 'Admin'}`} subtitle="A complete overview of projects, reviews and team activity." action={<div className="dashboard-actions"><span className="live-clock">◷ {liveTime}</span><button type="button" className="secondary" onClick={() => openCreateUserModal('editor')}>+ Create editor</button><button type="button" className="secondary" onClick={() => openCreateUserModal('admin')}>+ Create admin</button><button type="button" className="primary" onClick={() => openProjectForm()}>+ New project</button></div>} />
+        {page === 'dashboard' && <><Header title={`${getTimeGreeting()}, ${user?.name || 'Admin'}`} subtitle="A complete overview of projects, reviews and team activity." action={<div className="dashboard-actions"><span className="live-clock">◷ {liveTime}</span><button type="button" className="secondary" onClick={() => openCreateUserModal('editor')}>+ Create user</button><button type="button" className="primary" onClick={() => openProjectForm()}>+ New project</button></div>} />
             {submissions.filter((s) => s.status === 'Submitted').length > 0 && (
                 <div className="marketplace-alert review-alert" role="alert">
                     <span className="alert-bell">✓</span>
