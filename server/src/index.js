@@ -11,18 +11,34 @@ import fs from 'fs';
 import crypto from 'crypto';
 import { User, Project, Submission, WalletTransaction, Payout } from './models.js';
 import { sendEmail, sendWhatsApp, mailTransport } from './notifications.js';
-import { MongoMemoryServer } from 'mongodb-memory-server';
 
 const app = express();
+const isVercel = Boolean(process.env.VERCEL);
 
 const generateOtp = () => String(crypto.randomInt(100000, 1000000));
 const hashOtp = (otp) => crypto.createHash('sha256').update(String(otp)).digest('hex');
 
-app.use(cors({ origin: process.env.CLIENT_URL || 'http://localhost:5173' }));
+const allowedOrigins = [
+    process.env.CLIENT_URL,
+    process.env.VERCEL_URL ? `https://${process.env.VERCEL_URL}` : null,
+    process.env.VERCEL_PROJECT_PRODUCTION_URL ? `https://${process.env.VERCEL_PROJECT_PRODUCTION_URL}` : null,
+    'http://localhost:5173'
+].filter(Boolean);
+app.use(cors({ origin: allowedOrigins }));
 app.use(express.json());
-const uploadDir = path.resolve(process.env.UPLOAD_DIR || 'uploads');
-fs.mkdirSync(uploadDir, { recursive: true });
-app.use('/uploads', express.static(uploadDir));
+const uploadDir = isVercel ? '/tmp/uploads' : path.resolve(process.env.UPLOAD_DIR || 'uploads');
+if (!isVercel) {
+    fs.mkdirSync(uploadDir, { recursive: true });
+    app.use('/uploads', express.static(uploadDir));
+}
+app.use(async (req, res, next) => {
+    try {
+        await ensureReady();
+        next();
+    } catch (error) {
+        next(error);
+    }
+});
 
 const auth = (roles) => (req, res, next) => {
     try {
@@ -234,8 +250,10 @@ app.get('/api/wallet', auth(['editor']), async (req, res) => {
     res.json({ balance: credits - payouts, transactions, payments });
 });
 
-const storage = multer.diskStorage({ destination: uploadDir, filename: (_, file, cb) => cb(null, `${Date.now()}-${file.originalname.replace(/[^a-z0-9_.-]/gi, '_')}`) });
-const upload = multer({ storage, limits: { fileSize: 5 * 1024 * 1024 } });
+const storage = isVercel
+    ? multer.memoryStorage()
+    : multer.diskStorage({ destination: uploadDir, filename: (_, file, cb) => cb(null, `${Date.now()}-${file.originalname.replace(/[^a-z0-9_.-]/gi, '_')}`) });
+const upload = multer({ storage, limits: { fileSize: (isVercel ? 4 : 5) * 1024 * 1024 } });
 
 app.get('/api/admin/payments', auth(['admin']), async (req, res) => {
     const editors = await User.find({ role: 'editor' }).select('name email');
@@ -253,7 +271,10 @@ app.post('/api/admin/payouts', auth(['admin']), upload.single('screenshot'), asy
     try {
         const amount = Number(req.body.amount);
         if (!req.file || !req.body.editorId || amount <= 0) return res.status(400).json({ message: 'Editor, amount and screenshot are required' });
-        const payout = await Payout.create({ editor: req.body.editorId, amount, screenshotUrl: `/uploads/${req.file.filename}` });
+        const screenshotUrl = isVercel
+            ? `data:${req.file.mimetype};base64,${req.file.buffer.toString('base64')}`
+            : `/uploads/${req.file.filename}`;
+        const payout = await Payout.create({ editor: req.body.editorId, amount, screenshotUrl });
         res.status(201).json(payout);
     } catch (error) { next(error); }
 });
@@ -263,6 +284,11 @@ app.delete('/api/admin/payouts/:id/screenshot', auth(['admin']), async (req, res
         const payout = await Payout.findById(req.params.id);
         if (!payout) return res.status(404).json({ message: 'Payout not found' });
         if (!payout.screenshotUrl) return res.status(404).json({ message: 'Payout screenshot not found' });
+        if (payout.screenshotUrl.startsWith('data:')) {
+            payout.screenshotUrl = null;
+            await payout.save();
+            return res.json(payout);
+        }
         if (!payout.screenshotUrl.startsWith('/uploads/')) return res.status(400).json({ message: 'Invalid payout screenshot path' });
 
         const screenshotPath = path.resolve(uploadDir, path.basename(payout.screenshotUrl));
@@ -289,16 +315,18 @@ app.get('/api/admin/dashboard', auth(['admin']), async (req, res) => {
     res.json({ statuses: Object.fromEntries(['Open', 'In Progress', 'Submitted', 'Revision Requested', 'Admin Approved', 'Completed'].map((status, i) => [status, counts[i]])), editors });
 });
 
-cron.schedule('0 9 1 * *', async () => {
-    const editors = await User.find({ role: 'editor', active: true });
-    for (const editor of editors) {
-        const start = new Date(); start.setMonth(start.getMonth() - 1, 1); start.setHours(0, 0, 0, 0);
-        const end = new Date(start); end.setMonth(end.getMonth() + 1);
-        const projects = await Project.find({ assignedEditor: editor._id, status: 'Completed', updatedAt: { $gte: start, $lt: end } });
-        const total = projects.reduce((sum, project) => sum + project.amount, 0);
-        await sendEmail(editor.email, 'Your monthly pay slip', `Pay slip: ${projects.length} completed projects, total earned ₹${total}.`);
-    }
-});
+if (!isVercel) {
+    cron.schedule('0 9 1 * *', async () => {
+        const editors = await User.find({ role: 'editor', active: true });
+        for (const editor of editors) {
+            const start = new Date(); start.setMonth(start.getMonth() - 1, 1); start.setHours(0, 0, 0, 0);
+            const end = new Date(start); end.setMonth(end.getMonth() + 1);
+            const projects = await Project.find({ assignedEditor: editor._id, status: 'Completed', updatedAt: { $gte: start, $lt: end } });
+            const total = projects.reduce((sum, project) => sum + project.amount, 0);
+            await sendEmail(editor.email, 'Your monthly pay slip', `Pay slip: ${projects.length} completed projects, total earned ₹${total}.`);
+        }
+    });
+}
 
 app.post('/api/auth/editor/signup', async (req, res, next) => {
     try {
@@ -376,47 +404,70 @@ app.use((error, req, res, next) => {
 
 const port = process.env.PORT || 5000;
 let mongoServer = null;
+let readyPromise = null;
 
-try {
-    await mongoose.connect(process.env.MONGODB_URI || 'mongodb://127.0.0.1:27017/frameflow', { serverSelectionTimeoutMS: 3000 });
-    console.log('Connected to MongoDB');
-} catch (error) {
-    mongoServer = await MongoMemoryServer.create();
-    await mongoose.connect(mongoServer.getUri('frameflow'), { serverSelectionTimeoutMS: 5000 });
-    console.log('Connected to embedded MongoDB (temporary local database)');
+async function initializeServer() {
+    if (mongoose.connection.readyState !== 1) {
+        try {
+            await mongoose.connect(process.env.MONGODB_URI || 'mongodb://127.0.0.1:27017/frameflow', { serverSelectionTimeoutMS: 5000 });
+            console.log('Connected to MongoDB');
+        } catch (error) {
+            if (isVercel) throw error;
+            const memoryPkg = 'mongodb-memory-server';
+            const { MongoMemoryServer } = await import(memoryPkg);
+            mongoServer = await MongoMemoryServer.create();
+            await mongoose.connect(mongoServer.getUri('frameflow'), { serverSelectionTimeoutMS: 5000 });
+            console.log('Connected to embedded MongoDB (temporary local database)');
+        }
+    }
+
+    const adminEmail = 'aswineswaran35@gmail.com';
+    let admin = await User.findOne({ email: adminEmail });
+    if (admin && admin.name !== 'Aswin') {
+        admin.name = 'Aswin';
+        await admin.save();
+    }
+    if (!admin) {
+        admin = await User.create({
+            name: 'Aswin',
+            email: adminEmail,
+            password: await bcrypt.hash('Aswin@2005', 10),
+            role: 'admin',
+            phone: '919000000001'
+        });
+
+        const clientPassword = await bcrypt.hash('Password123!', 10);
+        const client = await User.create({ name: 'Demo Client', email: 'client@frameflow.test', password: clientPassword, role: 'client', phone: '919000000002' });
+        const arun = await User.create({ name: 'Arun Editor', email: 'arun@frameflow.test', password: clientPassword, role: 'editor', phone: '919000000003', emailVerified: true });
+        await User.create({ name: 'Priya Editor', email: 'priya@frameflow.test', password: clientPassword, role: 'editor', phone: '919000000004', emailVerified: true });
+
+        await Project.insertMany([
+            { name: 'Brand Reel — July', clientName: 'Northstar Foods', footageLink: 'https://drive.google.com/', referenceLink: 'https://youtube.com/', amount: 6500, description: 'Create a fast, energetic 30-second brand reel with clean motion cuts and captions.', deadline: new Date(Date.now() + 4 * 86400000), status: 'Open', createdBy: admin._id },
+            { name: 'Podcast Launch Teaser', clientName: 'Studio 11', footageLink: 'https://drive.google.com/', referenceLink: 'https://youtube.com/', amount: 4200, description: 'Turn interview excerpts into a polished 45-second launch teaser.', deadline: new Date(Date.now() + 7 * 86400000), status: 'Open', createdBy: client._id },
+            { name: 'Founder Story Edit', clientName: 'Lumina Labs', footageLink: 'https://drive.google.com/', referenceLink: 'https://youtube.com/', amount: 8000, description: 'A cinematic 90-second founder story with tasteful music and branded titles.', deadline: new Date(Date.now() + 6 * 86400000), status: 'In Progress', createdBy: admin._id, assignedEditor: arun._id }
+        ]);
+    }
 }
 
-const adminEmail = 'aswineswaran35@gmail.com';
-let admin = await User.findOne({ email: adminEmail });
-if (admin && admin.name !== 'Aswin') {
-    admin.name = 'Aswin';
-    await admin.save();
+function ensureReady() {
+    if (!readyPromise) {
+        readyPromise = initializeServer().catch((error) => {
+            readyPromise = null;
+            throw error;
+        });
+    }
+    return readyPromise;
 }
-if (!admin) {
-    admin = await User.create({
-        name: 'Aswin',
-        email: adminEmail,
-        password: await bcrypt.hash('Aswin@2005', 10),
-        role: 'admin',
-        phone: '919000000001'
+
+if (!isVercel) {
+    await ensureReady();
+    app.listen(port, () => console.log(`FrameFlow API listening on port ${port}`));
+
+    process.on('SIGINT', async () => {
+        await mongoose.disconnect();
+        if (mongoServer) await mongoServer.stop();
+        process.exit(0);
     });
-
-    const clientPassword = await bcrypt.hash('Password123!', 10);
-    const client = await User.create({ name: 'Demo Client', email: 'client@frameflow.test', password: clientPassword, role: 'client', phone: '919000000002' });
-    const arun = await User.create({ name: 'Arun Editor', email: 'arun@frameflow.test', password: clientPassword, role: 'editor', phone: '919000000003', emailVerified: true });
-    await User.create({ name: 'Priya Editor', email: 'priya@frameflow.test', password: clientPassword, role: 'editor', phone: '919000000004', emailVerified: true });
-
-    await Project.insertMany([
-        { name: 'Brand Reel — July', clientName: 'Northstar Foods', footageLink: 'https://drive.google.com/', referenceLink: 'https://youtube.com/', amount: 6500, description: 'Create a fast, energetic 30-second brand reel with clean motion cuts and captions.', deadline: new Date(Date.now() + 4 * 86400000), status: 'Open', createdBy: admin._id },
-        { name: 'Podcast Launch Teaser', clientName: 'Studio 11', footageLink: 'https://drive.google.com/', referenceLink: 'https://youtube.com/', amount: 4200, description: 'Turn interview excerpts into a polished 45-second launch teaser.', deadline: new Date(Date.now() + 7 * 86400000), status: 'Open', createdBy: client._id },
-        { name: 'Founder Story Edit', clientName: 'Lumina Labs', footageLink: 'https://drive.google.com/', referenceLink: 'https://youtube.com/', amount: 8000, description: 'A cinematic 90-second founder story with tasteful music and branded titles.', deadline: new Date(Date.now() + 6 * 86400000), status: 'In Progress', createdBy: admin._id, assignedEditor: arun._id }
-    ]);
 }
 
-app.listen(port, () => console.log(`FrameFlow API listening on port ${port}`));
-
-process.on('SIGINT', async () => {
-    await mongoose.disconnect();
-    if (mongoServer) await mongoServer.stop();
-    process.exit(0);
-});
+export default app;
