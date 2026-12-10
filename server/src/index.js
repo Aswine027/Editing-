@@ -263,11 +263,62 @@ app.post('/api/admin/notifications/test', auth(['admin']), async (req, res, next
     } catch (error) { next(error); }
 });
 
+const createManagedUser = async (req, res, role) => {
+    const name = String(req.body.name || '').trim();
+    const email = String(req.body.email || '').toLowerCase().trim();
+    const phone = String(req.body.phone || '').trim();
+    const rawPassword = String(req.body.password || '');
+
+    if (!name || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+        return res.status(400).json({ message: 'Valid name and email address are required' });
+    }
+    if (rawPassword && rawPassword.length < 8) {
+        return res.status(400).json({ message: 'Password must be at least 8 characters' });
+    }
+    if (await User.findOne({ email })) {
+        return res.status(409).json({ message: 'An account with this email already exists' });
+    }
+
+    const passwordToHash = rawPassword || crypto.randomBytes(24).toString('hex');
+    const created = await User.create({
+        name,
+        email,
+        phone: phone || undefined,
+        role,
+        roleType: role === 'editor' && req.body.roleType === 'Designer' ? 'Designer' : 'Editor',
+        password: await bcrypt.hash(passwordToHash, 10),
+        active: true,
+        emailVerified: true
+    });
+    return res.status(201).json(await User.findById(created._id).select('-password'));
+};
+
+app.post('/api/admin/admins', auth(['admin']), async (req, res, next) => {
+    try {
+        await createManagedUser(req, res, 'admin');
+    } catch (error) { next(error); }
+});
+
+app.get('/api/admin/admins', auth(['admin']), async (req, res) => {
+    res.json(await User.find({ role: 'admin' }).select('-password').sort({ name: 1 }));
+});
+
+app.patch('/api/admin/admins/:id', auth(['admin']), async (req, res) => {
+    if (String(req.params.id) === String(req.user.id) && req.body.active === false) {
+        return res.status(400).json({ message: 'You cannot deactivate your own admin account' });
+    }
+    const updated = await User.findOneAndUpdate(
+        { _id: req.params.id, role: 'admin' },
+        { active: Boolean(req.body.active) },
+        { new: true }
+    ).select('-password');
+    if (!updated) return res.status(404).json({ message: 'Admin not found' });
+    res.json(updated);
+});
+
 app.post('/api/admin/editors', auth(['admin']), async (req, res, next) => {
     try {
-        const password = await bcrypt.hash(req.body.password || 'Password123!', 10);
-        const user = await User.create({ ...req.body, role: 'editor', roleType: req.body.roleType || 'Editor', password, emailVerified: true });
-        res.status(201).json(await User.findById(user._id).select('-password'));
+        await createManagedUser(req, res, 'editor');
     } catch (error) { next(error); }
 });
 
@@ -729,6 +780,9 @@ if (!listenersRegistered) {
 
 async function initializeServer() {
     if (mongoose.connection.readyState !== 1) {
+        if (isVercel && !process.env.MONGODB_URI) {
+            throw new Error('MONGODB_URI is not configured in Vercel Environment Variables');
+        }
         try {
             await mongoose.connect(process.env.MONGODB_URI || 'mongodb://127.0.0.1:27017/frameflow', { serverSelectionTimeoutMS: 10000, family: 4 });
             console.log('Connected to MongoDB');

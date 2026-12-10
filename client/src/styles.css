@@ -3514,3 +3514,88 @@ body:not(.dark) .stat:nth-child(6) {
     border-color: rgba(235, 110, 96, .45);
     color: #ff9c92;
 }
+
+.dashboard-actions {
+    flex-wrap: wrap;
+}
+
+.admin-notice-banner {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    font-size: 13px;
+    font-weight: 700;
+}
+
+.notice-dismiss {
+    background: transparent;
+    border: 0;
+    color: inherit;
+    font-size: 18px;
+    line-height: 1;
+    cursor: pointer;
+    padding: 0 4px;
+}
+
+.admin-accounts-panel {
+    margin-top: 22px;
+    display: grid;
+    gap: 14px;
+}
+
+.admin-accounts-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+}
+
+.admin-accounts-head h2 {
+    margin: 4px 0 0;
+    font-size: 18px;
+}
+
+.self-badge {
+    font-size: 12px;
+    font-weight: 600;
+    color: #777d73;
+}
+
+.create-user-role-tabs {
+    margin-top: 16px;
+}
+
+.user-create-dialog form {
+    margin-top: 16px;
+    gap: 14px;
+}
+
+.user-create-dialog .payout-field input,
+.user-create-dialog .payout-field select {
+    width: 100%;
+    border: 1px solid #dfe1da;
+    border-radius: 10px;
+    background: #ffffff;
+    color: inherit;
+    padding: 12px 14px;
+    outline: none;
+    font: inherit;
+}
+
+.user-create-dialog .payout-field input:focus,
+.user-create-dialog .payout-field select:focus {
+    border-color: #95bc46;
+    box-shadow: 0 0 0 3px rgba(199, 243, 107, .25);
+}
+
+.dark .user-create-dialog .payout-field input,
+.dark .user-create-dialog .payout-field select {
+    background: #20211e;
+    border-color: #3b3c37;
+    color: #edeee8;
+}
+
+.dark .self-badge {
+    color: #9fa399;
+}
