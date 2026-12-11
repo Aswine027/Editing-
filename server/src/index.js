@@ -227,7 +227,12 @@ app.patch('/api/me', auth(['admin', 'client', 'editor']), async (req, res, next)
     try {
         const allowed = ['name', 'email', 'phone'];
         const updates = Object.fromEntries(Object.entries(req.body).filter(([key]) => allowed.includes(key)));
+        if (typeof updates.name === 'string') updates.name = updates.name.trim();
+        if (typeof updates.phone === 'string') updates.phone = updates.phone.trim();
         if (updates.email) updates.email = updates.email.toLowerCase().trim();
+        if (req.user.role === 'editor' && ['Editor', 'Designer'].includes(req.body.roleType)) {
+            updates.roleType = req.body.roleType;
+        }
         const existing = updates.email ? await User.findOne({ email: updates.email, _id: { $ne: req.user.id } }) : null;
         if (existing) return res.status(409).json({ message: 'This email is already in use' });
         const user = await User.findByIdAndUpdate(req.user.id, updates, { new: true, runValidators: true }).select('-password');

@@ -335,7 +335,7 @@ function InviteAccept({ token, currentUser, onLogoutForInvite, onComplete, onBac
                             </div>
                             {error && <div className="alert">{error}</div>}
                             <label>Full name<input required autoFocus placeholder="Enter your full name" value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} /></label>
-                            <label>Phone / WhatsApp (optional)<input type="tel" placeholder="919876543210" value={form.phone} onChange={(e) => setForm({ ...form, phone: e.target.value })} /></label>
+                            <label>WhatsApp / Phone number<input required type="tel" placeholder="919876543210" value={form.phone} onChange={(e) => setForm({ ...form, phone: e.target.value })} /></label>
                             <button className="primary full" type="submit" disabled={submitting}>{submitting ? 'Creating account…' : 'Create account & Sign in'} <span>→</span></button>
                             <p className="login-hint">After setup, sign in anytime using Email OTP. <button type="button" className="login-text-button" onClick={onBackToLogin}>Back to sign in</button></p>
                         </form>
@@ -442,7 +442,7 @@ function Shell({ user, onLogout, page, onNavigate, dark, onToggleTheme, children
     const items = user.role === 'admin'
         ? [['dashboard', '◫', 'Dashboard', 'Home'], ['projects', '▣', 'Projects', 'Projects'], ['review', '✓', 'Review queue', 'Review'], ['editors', '♙', 'Editors', 'Editors'], ['create-user', '+', 'Create user', 'Create'], ['payments', '₹', 'Payments', 'Payouts'], ['settings', '⚙', 'Admin details', 'Admins']]
         : user.role === 'editor'
-            ? [['marketplace', '◫', 'Marketplace', 'Market'], ['projects', '▣', 'My projects', 'Projects'], ['wallet', '◉', 'Wallet', 'Wallet']]
+            ? [['marketplace', '◫', 'Marketplace', 'Market'], ['projects', '▣', 'My projects', 'Projects'], ['wallet', '◉', 'Wallet', 'Wallet'], ['settings', '⚙', 'My details', 'Details']]
             : [['dashboard', '◫', 'Dashboard', 'Home'], ['projects', '▣', 'Projects', 'Projects'], ['review', '✓', 'Approvals', 'Approvals']];
     return <div className="app-shell">
         <aside className="sidebar"><div className="brand"><BrandLogo compact /></div>
@@ -746,7 +746,7 @@ function ProjectCard({ project, submission, nowMs, onViewDetails, onOpenChat, on
     </article>;
 }
 
-function EditorView({ onBusy, page, user, onNavigate }) {
+function EditorView({ onBusy, page, user, onUserUpdate, onNavigate }) {
     const [projects, setProjects] = useState([]);
     const [submissions, setSubmissions] = useState([]);
     const [wallet, setWallet] = useState(null);
@@ -760,15 +760,22 @@ function EditorView({ onBusy, page, user, onNavigate }) {
     const [error, setError] = useState('');
     const [notice, setNotice] = useState('');
     const [filter, setFilter] = useState('All');
+    const [profile, setProfile] = useState({ name: user?.name || '', email: user?.email || '', phone: user?.phone || '', roleType: user?.roleType || 'Editor' });
+    const [profileStatus, setProfileStatus] = useState('');
+    const profileLoadedRef = useRef(false);
 
     const failCountRef = useRef(0);
     const load = async (silent = false) => {
         try {
-            const [p, s, w] = await Promise.all([api('/api/projects'), api('/api/submissions'), api('/api/wallet')]);
+            const [p, s, w, me] = await Promise.all([api('/api/projects'), api('/api/submissions'), api('/api/wallet'), api('/api/me')]);
             failCountRef.current = 0;
             setProjects(p);
             setSubmissions(s);
             setWallet(w);
+            if (me && !profileLoadedRef.current) {
+                profileLoadedRef.current = true;
+                setProfile({ name: me.name || '', email: me.email || '', phone: me.phone || '', roleType: me.roleType || 'Editor' });
+            }
             setError('');
         }
         catch (err) {
@@ -976,6 +983,65 @@ function EditorView({ onBusy, page, user, onNavigate }) {
                 </section>
             </div>}
         </>}
+        {page === 'settings' && <>
+            <Header title="My details" subtitle="Manage your name, email, WhatsApp number, and specialty." />
+            <div className="settings-grid">
+                <form className="settings-card" onSubmit={async (event) => {
+                    event.preventDefault();
+                    setProfileStatus('Saving…');
+                    try {
+                        const updated = await api('/api/me', { method: 'PATCH', body: JSON.stringify(profile) });
+                        const nextUser = { id: updated._id, name: updated.name, email: updated.email, phone: updated.phone || '', role: updated.role, roleType: updated.roleType || 'Editor' };
+                        localStorage.setItem('frameflow_user', JSON.stringify(nextUser));
+                        if (onUserUpdate) onUserUpdate(nextUser);
+                        setProfile({ name: updated.name || '', email: updated.email || '', phone: updated.phone || '', roleType: updated.roleType || 'Editor' });
+                        setProfileStatus('Your details saved successfully.');
+                    } catch (e) { setProfileStatus(e.message); }
+                }}>
+                    <div className="settings-heading">
+                        <div className="avatar large">{profile.name?.charAt(0)?.toUpperCase() || 'E'}</div>
+                        <div><p className="eyebrow">USER INFORMATION</p><h2>Contact &amp; profile</h2></div>
+                    </div>
+                    <label>Full name<input required value={profile.name} onChange={(e) => setProfile({ ...profile, name: e.target.value })} /></label>
+                    <label>Email address<input required type="email" value={profile.email} onChange={(e) => setProfile({ ...profile, email: e.target.value })} /></label>
+                    <label>WhatsApp / Phone number<input required type="tel" value={profile.phone} onChange={(e) => setProfile({ ...profile, phone: e.target.value })} placeholder="919876543210" /></label>
+                    <div className="role-type-field">
+                        <span>Role type</span>
+                        <div className="role-type-cards" role="radiogroup" aria-label="Role type">
+                            {[
+                                ['Editor', '✂', 'Video editing & cuts'],
+                                ['Designer', '✦', 'Motion & graphics']
+                            ].map(([val, icon, desc]) => (
+                                <button
+                                    key={val}
+                                    type="button"
+                                    role="radio"
+                                    aria-checked={profile.roleType === val}
+                                    className={`role-type-card ${profile.roleType === val ? 'active' : ''}`}
+                                    onClick={() => setProfile({ ...profile, roleType: val })}
+                                >
+                                    <span className="role-type-icon">{icon}</span>
+                                    <div>
+                                        <strong>{val}</strong>
+                                        <small>{desc}</small>
+                                    </div>
+                                    <i className="role-type-check">{profile.roleType === val ? '✓' : ''}</i>
+                                </button>
+                            ))}
+                        </div>
+                    </div>
+                    {profileStatus && <div className="settings-status">{profileStatus}</div>}
+                    <div className="settings-actions"><button className="primary" type="submit">Save my details</button></div>
+                </form>
+                <aside className="notification-card">
+                    <p className="eyebrow">ACCOUNT STATUS</p>
+                    <h2>Notification channels</h2>
+                    <div className="channel-row"><span>✉</span><div><strong>Email</strong><small>{profile.email || 'Not set'}</small></div></div>
+                    <div className="channel-row"><span>◉</span><div><strong>WhatsApp</strong><small>{profile.phone || 'Not set'}</small></div></div>
+                    <div className="channel-row"><span>✂</span><div><strong>Specialty</strong><small>{profile.roleType || 'Editor'}</small></div></div>
+                </aside>
+            </div>
+        </>}
         {selectedProject && (() => {
             const modalCountdown = formatCountdown(selectedProject.deadline, nowMs);
             const modalSubmission = latestSubmissionByProject[selectedProject._id];
@@ -1096,6 +1162,7 @@ function AdminView({ onBusy, page, user, onUserUpdate, onNavigate }) {
         return () => window.clearInterval(clock);
     }, []);
     const failCountRef = useRef(0);
+    const profileLoadedRef = useRef(false);
     const load = async (silent = false) => {
         try {
             const [p, s, ed, ad, inv, pay, dash, me] = await Promise.all([
@@ -1116,7 +1183,10 @@ function AdminView({ onBusy, page, user, onUserUpdate, onNavigate }) {
             setInvites(inv);
             setPayments(pay);
             setDashboard(dash);
-            if (me) setProfile({ name: me.name || '', email: me.email || '', phone: me.phone || '' });
+            if (me && !profileLoadedRef.current) {
+                profileLoadedRef.current = true;
+                setProfile({ name: me.name || '', email: me.email || '', phone: me.phone || '' });
+            }
             setError('');
         }
         catch (e) {
@@ -1544,7 +1614,7 @@ function AdminView({ onBusy, page, user, onUserUpdate, onNavigate }) {
         } catch (e) { setError(e.message); }
         finally { setPayoutDeleting(false); }
     };
-    const saveProfile = async (event) => { event.preventDefault(); setProfileStatus('Saving…'); try { const updated = await api('/api/me', { method: 'PATCH', body: JSON.stringify(profile) }); const nextUser = { id: updated._id, name: updated.name, email: updated.email, role: updated.role }; localStorage.setItem('frameflow_user', JSON.stringify(nextUser)); onUserUpdate(nextUser); setProfileStatus('Admin details saved successfully.'); } catch (e) { setProfileStatus(e.message); } };
+    const saveProfile = async (event) => { event.preventDefault(); setProfileStatus('Saving…'); try { const updated = await api('/api/me', { method: 'PATCH', body: JSON.stringify(profile) }); const nextUser = { id: updated._id, name: updated.name, email: updated.email, phone: updated.phone || '', role: updated.role }; localStorage.setItem('frameflow_user', JSON.stringify(nextUser)); onUserUpdate(nextUser); setProfile({ name: updated.name || '', email: updated.email || '', phone: updated.phone || '' }); setProfileStatus('Admin details saved successfully.'); } catch (e) { setProfileStatus(e.message); } };
     const testNotifications = async () => { setProfileStatus('Sending test notification…'); try { const result = await api('/api/admin/notifications/test', { method: 'POST', body: '{}' }); setProfileStatus(`Test sent to ${result.email}${result.phone ? ` and ${result.phone}` : ''}.`); } catch (e) { setProfileStatus(e.message); } };
     const saveProject = async (event) => {
         event.preventEvent?.();
@@ -2165,7 +2235,7 @@ export default function App() {
     }, [dark]);
     useEffect(() => {
         if (inviteToken) return;
-        if (user?.role === 'editor' && !['marketplace', 'projects', 'wallet'].includes(page)) {
+        if (user?.role === 'editor' && !['marketplace', 'projects', 'wallet', 'settings'].includes(page)) {
             setPage('marketplace');
             window.location.hash = '/marketplace';
         } else if (user?.role === 'admin' && !['dashboard', 'projects', 'review', 'editors', 'create-user', 'payments', 'settings'].includes(page)) {
@@ -2205,5 +2275,5 @@ export default function App() {
         />;
     }
     if (!user) return <Login onLogin={(next) => { const startPage = next.role === 'editor' ? 'marketplace' : 'dashboard'; setUser(next); setPage(startPage); window.location.hash = `/${startPage}`; }} />;
-    return <Shell user={user} onLogout={logout} page={page} onNavigate={navigate} dark={dark} onToggleTheme={() => setDark((prev) => !prev)}>{busy && <div className="busy">Working…</div>}{user.role === 'admin' ? <AdminView onBusy={setBusy} page={page} user={user} onUserUpdate={setUser} onNavigate={navigate} /> : user.role === 'editor' ? <EditorView onBusy={setBusy} page={page} user={user} onNavigate={navigate} /> : <div><Header title="Client workspace" subtitle="View and approve assigned projects." /><div className="empty">Client project tools are ready for your posted projects.</div></div>}</Shell>;
+    return <Shell user={user} onLogout={logout} page={page} onNavigate={navigate} dark={dark} onToggleTheme={() => setDark((prev) => !prev)}>{busy && <div className="busy">Working…</div>}{user.role === 'admin' ? <AdminView onBusy={setBusy} page={page} user={user} onUserUpdate={setUser} onNavigate={navigate} /> : user.role === 'editor' ? <EditorView onBusy={setBusy} page={page} user={user} onUserUpdate={setUser} onNavigate={navigate} /> : <div><Header title="Client workspace" subtitle="View and approve assigned projects." /><div className="empty">Client project tools are ready for your posted projects.</div></div>}</Shell>;
 }
