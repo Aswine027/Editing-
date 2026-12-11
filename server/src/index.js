@@ -101,7 +101,7 @@ app.post('/api/auth/login', async (req, res, next) => {
         await user.save();
 
         try {
-            await sendEmail(user.email, 'Your FrameFlow login OTP', `Your FrameFlow login verification code is ${otp}. It expires in 10 minutes.`);
+            await sendEmail(user.email, 'Your befhue. login OTP', `Your befhue. login verification code is ${otp}. It expires in 10 minutes.`);
         } catch (mailError) {
             user.otpHash = undefined;
             user.otpExpires = undefined;
@@ -128,7 +128,7 @@ app.post('/api/auth/login/otp/resend', async (req, res, next) => {
         user.otpPurpose = 'login';
         await user.save();
 
-        await sendEmail(user.email, 'Your FrameFlow login OTP', `Your FrameFlow login verification code is ${otp}. It expires in 10 minutes.`);
+        await sendEmail(user.email, 'Your befhue. login OTP', `Your befhue. login verification code is ${otp}. It expires in 10 minutes.`);
         res.json({ message: 'A new 6-digit login OTP was sent to your email.' });
     } catch (error) { next(error); }
 });
@@ -175,7 +175,7 @@ app.post('/api/auth/password/forgot', async (req, res, next) => {
         await user.save();
 
         try {
-            await sendEmail(normalizedEmail, 'Reset your FrameFlow password', `Your FrameFlow password reset code is ${otp}. It expires in 10 minutes.`);
+            await sendEmail(normalizedEmail, 'Reset your befhue. password', `Your befhue. password reset code is ${otp}. It expires in 10 minutes.`);
         } catch (mailError) {
             user.otpHash = undefined;
             user.otpExpires = undefined;
@@ -240,8 +240,8 @@ app.post('/api/admin/notifications/test', auth(['admin']), async (req, res, next
     try {
         const admin = await User.findById(req.user.id);
         if (!admin?.email) return res.status(400).json({ message: 'Admin email is not configured' });
-        await sendEmail(admin.email, 'FrameFlow notification test', 'This is a test notification from your FrameFlow admin workspace.');
-        await sendWhatsApp(admin.phone, 'FrameFlow test message: your WhatsApp notifications are configured.');
+        await sendEmail(admin.email, 'befhue. notification test', 'This is a test notification from your befhue. admin workspace.');
+        await sendWhatsApp(admin.phone, 'befhue. test message: your WhatsApp notifications are configured.');
         res.json({ message: 'Test notification sent', email: admin.email, phone: admin.phone || null });
     } catch (error) { next(error); }
 });
@@ -288,18 +288,18 @@ const createManagedUser = async (req, res, role) => {
     let emailError = null;
     if (mailTransport()) {
         try {
-            const text = `Welcome to FrameFlow, ${name}!\n\nYour ${roleLabel} workspace account has been created.\n\nLogin Email: ${email}\nSign in link: ${loginUrl}\n\nOpen the link above and click "Send login OTP" to receive your 6-digit login code on this email.`;
+            const text = `Welcome to befhue., ${name}!\n\nYour ${roleLabel} workspace account has been created.\n\nLogin Email: ${email}\nSign in link: ${loginUrl}\n\nOpen the link above and click "Send login OTP" to receive your 6-digit login code on this email.`;
             const html = buildWelcomeEmail({
-                title: 'WELCOME TO FRAMEFLOW',
-                greeting: `Welcome to FrameFlow, ${name}!`,
-                message: `Your ${roleLabel} workspace account is ready. Click the button below to open FrameFlow and sign in using Email OTP with this email address.`,
+                title: 'WELCOME TO BEFHUE.',
+                greeting: `Welcome to befhue., ${name}!`,
+                message: `Your ${roleLabel} workspace account is ready. Click the button below to open befhue. and sign in using Email OTP with this email address.`,
                 roleLabel,
                 email,
                 buttonLabel: 'Sign in with Email OTP →',
                 actionUrl: loginUrl,
                 footer: 'No password is needed — simply enter the 6-digit OTP sent to your email whenever you sign in.'
             });
-            await sendEmail(email, `Welcome to FrameFlow — Your ${roleLabel} account is ready`, text, html);
+            await sendEmail(email, `Welcome to befhue. — Your ${roleLabel} account is ready`, text, html);
             emailSent = true;
         } catch (err) {
             emailError = err?.message || 'Failed to send welcome email';
@@ -345,7 +345,14 @@ app.get('/api/admin/invites', auth(['admin']), async (req, res) => {
         .select('-tokenHash')
         .populate('invitedBy', 'name email')
         .sort({ createdAt: -1 });
-    res.json(invites);
+    const seen = new Set();
+    const unique = [];
+    for (const inv of invites) {
+        if (seen.has(inv.email)) continue;
+        seen.add(inv.email);
+        unique.push(inv);
+    }
+    res.json(unique);
 });
 
 app.post('/api/admin/invites', auth(['admin']), async (req, res, next) => {
@@ -360,12 +367,22 @@ app.post('/api/admin/invites', auth(['admin']), async (req, res, next) => {
             return res.status(409).json({ message: 'An account with this email already exists' });
         }
 
-        await UserInvite.deleteMany({ email, usedAt: null });
-
         const rawToken = crypto.randomBytes(24).toString('hex');
         const tokenHash = hashOtp(rawToken);
         const roleType = role === 'editor' && req.body.roleType === 'Designer' ? 'Designer' : 'Editor';
         const expiresAt = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000);
+
+        // Keep previous unexpired invites of the same role/roleType valid if resent,
+        // while invalidating expired ones or invites whose role changed.
+        await UserInvite.deleteMany({
+            email,
+            usedAt: null,
+            $or: [
+                { expiresAt: { $lte: new Date() } },
+                { role: { $ne: role } },
+                { roleType: { $ne: roleType } }
+            ]
+        });
 
         const invite = await UserInvite.create({
             name,
@@ -387,19 +404,19 @@ app.post('/api/admin/invites', auth(['admin']), async (req, res, next) => {
         if (mailTransport()) {
             try {
                 const roleLabel = role === 'admin' ? 'Admin' : roleType;
-                const greeting = name ? `Welcome to FrameFlow, ${name}!` : 'Welcome to FrameFlow!';
-                const text = `${greeting}\n\nYou have been invited by ${inviterName} to join the FrameFlow workspace as ${role === 'admin' ? 'an Admin' : `a ${roleLabel}`}.\n\nOpen your invite link below to activate your account and sign in (valid for 7 days):\n${inviteUrl}\n\nAfter setup, you can sign in anytime using this email (${email}) with Email OTP.`;
+                const greeting = name ? `Welcome to befhue., ${name}!` : 'Welcome to befhue.!';
+                const text = `${greeting}\n\nYou have been invited by ${inviterName} to join the befhue. workspace as ${role === 'admin' ? 'an Admin' : `a ${roleLabel}`}.\n\nOpen your invite link below to activate your account and sign in (valid for 7 days):\n${inviteUrl}\n\nAfter setup, you can sign in anytime using this email (${email}) with Email OTP.`;
                 const html = buildWelcomeEmail({
                     title: 'WORKSPACE INVITATION',
                     greeting,
-                    message: `You have been invited by ${inviterName} to join FrameFlow as ${role === 'admin' ? 'an Admin' : `a ${roleLabel}`}. Click the button below to activate your account and enter the workspace.`,
+                    message: `You have been invited by ${inviterName} to join befhue. as ${role === 'admin' ? 'an Admin' : `a ${roleLabel}`}. Click the button below to activate your account and enter the workspace.`,
                     roleLabel,
                     email,
                     buttonLabel: 'Accept Invite & Sign In →',
                     actionUrl: inviteUrl,
                     footer: 'This single-use invite link expires in 7 days. Once activated, you can sign in anytime using Email OTP with this email.'
                 });
-                await sendEmail(email, `Welcome to FrameFlow — Your ${roleLabel} invite link`, text, html);
+                await sendEmail(email, `Welcome to befhue. — Your ${roleLabel} invite link`, text, html);
                 emailSent = true;
             } catch (mailError) {
                 emailError = mailError?.message || 'Failed to send invite email';
@@ -426,8 +443,9 @@ app.post('/api/admin/invites', auth(['admin']), async (req, res, next) => {
 });
 
 app.delete('/api/admin/invites/:id', auth(['admin']), async (req, res) => {
-    const removed = await UserInvite.findByIdAndDelete(req.params.id);
-    if (!removed) return res.status(404).json({ message: 'Invite not found' });
+    const target = await UserInvite.findById(req.params.id);
+    if (!target) return res.status(404).json({ message: 'Invite not found' });
+    await UserInvite.deleteMany({ email: target.email, usedAt: null });
     res.json({ message: 'Invite revoked' });
 });
 
@@ -488,6 +506,7 @@ app.post('/api/auth/invite/accept', async (req, res, next) => {
 
         invite.usedAt = new Date();
         await invite.save();
+        await UserInvite.deleteMany({ email: invite.email, _id: { $ne: invite._id }, usedAt: null });
 
         const token = jwt.sign({ id: user._id, role: user.role, name: user.name }, process.env.JWT_SECRET || 'dev-secret', { expiresIn: '7d' });
         res.status(201).json({ token, user: { id: user._id, name: user.name, email: user.email, role: user.role } });
@@ -523,7 +542,7 @@ app.post('/api/projects', auth(['admin', 'client']), async (req, res, next) => {
         const editors = await User.find({ role: 'editor', active: true });
         await Promise.all(editors.flatMap((editor) => [
             sendEmail(editor.email, 'New editing project available', `${project.name} is open. Deadline: ${new Date(project.deadline).toLocaleDateString()}`),
-            sendWhatsApp(editor.phone, `New project: ${project.name}. Quoted: ₹${project.amount}. Login to FrameFlow to claim it.`)
+            sendWhatsApp(editor.phone, `New project: ${project.name}. Quoted: ₹${project.amount}. Login to befhue. to claim it.`)
         ]));
         res.status(201).json(project);
     } catch (error) { next(error); }
@@ -559,8 +578,8 @@ app.post('/api/projects/:id/claim', auth(['editor']), async (req, res, next) => 
 
         const editorName = editor?.name || 'An editor';
         const deadline = new Date(project.deadline).toLocaleString('en-IN', { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' });
-        const emailText = `Project claimed\n\nProject: ${project.name}\nClient: ${project.clientName}\nAmount: ₹${project.amount}\nDeadline: ${deadline}\nEditor: ${editorName}\nEditor email: ${editor?.email || 'Not available'}\nEditor phone: ${editor?.phone || 'Not available'}\n\nPlease open FrameFlow to track the project.`;
-        const whatsappText = `FrameFlow: “${project.name}” was claimed by ${editorName} (${editor?.phone || editor?.email || 'editor'}). Deadline: ${deadline}. Amount: ₹${project.amount}.`;
+        const emailText = `Project claimed\n\nProject: ${project.name}\nClient: ${project.clientName}\nAmount: ₹${project.amount}\nDeadline: ${deadline}\nEditor: ${editorName}\nEditor email: ${editor?.email || 'Not available'}\nEditor phone: ${editor?.phone || 'Not available'}\n\nPlease open befhue. to track the project.`;
+        const whatsappText = `befhue.: “${project.name}” was claimed by ${editorName} (${editor?.phone || editor?.email || 'editor'}). Deadline: ${deadline}. Amount: ₹${project.amount}.`;
 
         await Promise.allSettled(admins.flatMap((admin) => [
             sendEmail(admin.email, `Project claimed: ${project.name}`, emailText),
@@ -596,10 +615,10 @@ app.post('/api/projects/:id/submissions', auth(['editor']), async (req, res, nex
         ]);
         const adminEmails = [...new Set([process.env.ADMIN_EMAIL, ...admins.map((a) => a.email)].filter(Boolean))];
         const editorLabel = editor?.name || 'An editor';
-        const mailText = `New video submitted for review\n\nProject: ${project.name}\nClient: ${project.clientName}\nEditor: ${editorLabel} (${editor?.email || ''})\nFinal video link: ${finalLink}\n\nOpen FrameFlow Review queue to approve or request revisions.`;
+        const mailText = `New video submitted for review\n\nProject: ${project.name}\nClient: ${project.clientName}\nEditor: ${editorLabel} (${editor?.email || ''})\nFinal video link: ${finalLink}\n\nOpen befhue. Review queue to approve or request revisions.`;
         await Promise.allSettled([
             ...adminEmails.map((email) => sendEmail(email, `Ready for review: ${project.name}`, mailText)),
-            ...admins.map((admin) => sendWhatsApp(admin.phone, `FrameFlow: ${editorLabel} submitted "${project.name}" for review. Link: ${finalLink}`))
+            ...admins.map((admin) => sendWhatsApp(admin.phone, `befhue.: ${editorLabel} submitted "${project.name}" for review. Link: ${finalLink}`))
         ]);
 
         res.status(201).json(submission);
@@ -639,7 +658,7 @@ app.patch('/api/submissions/:id/review', auth(['admin']), upload.single('voiceNo
             }
             await Promise.all([submission.save(), submission.project.save()]);
             await Promise.allSettled([
-                sendEmail(submission.editor?.email, `Rework requested: ${submission.project.name}`, `${submission.comment}\n\nOpen FrameFlow My projects to listen/view feedback and upload your updated edit.`),
+                sendEmail(submission.editor?.email, `Rework requested: ${submission.project.name}`, `${submission.comment}\n\nOpen befhue. My projects to listen/view feedback and upload your updated edit.`),
                 sendWhatsApp(submission.editor?.phone, `Rework requested for ${submission.project.name}: ${submission.comment}`)
             ]);
         } else if (action === 'approve') {
@@ -793,7 +812,7 @@ app.post('/api/auth/editor/otp/request', async (req, res, next) => {
         user.otpExpires = new Date(Date.now() + 10 * 60 * 1000);
         user.otpPurpose = 'login';
         await user.save();
-        await sendEmail(normalizedEmail, 'Your FrameFlow login code', `Your login code is ${otp}. It expires in 10 minutes.`);
+        await sendEmail(normalizedEmail, 'Your befhue. login code', `Your login code is ${otp}. It expires in 10 minutes.`);
         res.json({ message: 'A 6-digit login code was sent to your email.' });
     } catch (error) { next(error); }
 });
@@ -942,7 +961,7 @@ if (!isVercel) {
     } catch (error) {
         console.error('Startup DB init warning:', error.message);
     }
-    app.listen(port, () => console.log(`FrameFlow API listening on port ${port}`));
+    app.listen(port, () => console.log(`befhue. API listening on port ${port}`));
 
     process.on('SIGINT', async () => {
         await mongoose.disconnect();

@@ -247,6 +247,14 @@ function getInviteTokenFromHash() {
     return new URLSearchParams(hash.slice(qIdx + 1)).get('token') || '';
 }
 
+function BrandLogo({ compact = false }) {
+    return (
+        <span className={`befhue-logo-badge ${compact ? 'is-compact' : ''}`}>
+            <img src="/befhue-logo.png" alt="befhue." />
+        </span>
+    );
+}
+
 function InviteAccept({ token, currentUser, onLogoutForInvite, onComplete, onBackToLogin }) {
     const [invite, setInvite] = useState(null);
     const [loading, setLoading] = useState(true);
@@ -291,10 +299,10 @@ function InviteAccept({ token, currentUser, onLogoutForInvite, onComplete, onBac
 
     return (
         <div className="login-shell">
-            <section className="login-visual"><div className="brand-mark">F</div><div><p className="eyebrow">PRIVATE CREATOR NETWORK</p><h1>Great edits deserve<br />a great workflow.</h1><p>Claim, create, review and get paid — all in one focused workspace.</p></div></section>
+            <section className="login-visual"><BrandLogo /><div><p className="eyebrow">PRIVATE CREATOR NETWORK</p><h1>Great edits deserve<br />a great workflow.</h1><p>Claim, create, review and get paid — all in one focused workspace.</p></div></section>
             <section className="login-panel">
                 <div className="login-card">
-                    <div className="mobile-brand"><span className="brand-mark small">F</span><strong>FrameFlow</strong></div>
+                    <div className="mobile-brand"><BrandLogo compact /></div>
                     <p className="eyebrow">WORKSPACE INVITATION</p>
                     {loading ? (
                         <>
@@ -405,10 +413,10 @@ function Login({ onLogin }) {
     const submitLabel = flow === 'loginVerify' ? 'Verify & Sign in' : 'Send login OTP';
 
     return <div className="login-shell">
-        <section className="login-visual"><div className="brand-mark">F</div><div><p className="eyebrow">PRIVATE CREATOR NETWORK</p><h1>Great edits deserve<br />a great workflow.</h1><p>Claim, create, review and get paid — all in one focused workspace.</p></div></section>
+        <section className="login-visual"><BrandLogo /><div><p className="eyebrow">PRIVATE CREATOR NETWORK</p><h1>Great edits deserve<br />a great workflow.</h1><p>Claim, create, review and get paid — all in one focused workspace.</p></div></section>
         <section className="login-panel">
             <form className="login-card" onSubmit={submit}>
-                <div className="mobile-brand"><span className="brand-mark small">F</span><strong>FrameFlow</strong></div>
+                <div className="mobile-brand"><BrandLogo compact /></div>
                 <p className="eyebrow">{eyebrow}</p>
                 <h2>{heading}</h2>
                 {flow === 'login' && <div className="role-selector" aria-label="Account type">
@@ -437,7 +445,7 @@ function Shell({ user, onLogout, page, onNavigate, dark, onToggleTheme, children
             ? [['marketplace', '◫', 'Marketplace', 'Market'], ['projects', '▣', 'My projects', 'Projects'], ['wallet', '◉', 'Wallet', 'Wallet']]
             : [['dashboard', '◫', 'Dashboard', 'Home'], ['projects', '▣', 'Projects', 'Projects'], ['review', '✓', 'Approvals', 'Approvals']];
     return <div className="app-shell">
-        <aside className="sidebar"><div className="brand"><span className="brand-mark small">F</span><strong>FrameFlow</strong></div>
+        <aside className="sidebar"><div className="brand"><BrandLogo compact /></div>
             <nav>{items.map(([key, icon, label, shortLabel]) => (
                 <button key={key} className={page === key ? 'active' : ''} onClick={() => onNavigate(key)}>
                     <span className="nav-icon">{icon}</span>
@@ -449,9 +457,8 @@ function Shell({ user, onLogout, page, onNavigate, dark, onToggleTheme, children
         </aside><main className="main">
             <div className="mobile-topbar">
                 <div className="mobile-topbar-brand">
-                    <span className="brand-mark small">F</span>
+                    <BrandLogo compact />
                     <div>
-                        <strong>FrameFlow</strong>
                         <small>{user.name} · {user.role}</small>
                     </div>
                 </div>
@@ -466,7 +473,7 @@ function Shell({ user, onLogout, page, onNavigate, dark, onToggleTheme, children
 }
 
 function Header({ title, subtitle, action }) {
-    return <header className="topbar"><div><p className="eyebrow">FRAMEFLOW WORKSPACE</p><h1>{title}</h1>{subtitle && <p>{subtitle}</p>}</div>{action}</header>;
+    return <header className="topbar"><div><p className="eyebrow">BEFHUE. WORKSPACE</p><h1>{title}</h1>{subtitle && <p>{subtitle}</p>}</div>{action}</header>;
 }
 
 function ProjectChatModal({ project, currentUser, onClose }) {
@@ -1290,7 +1297,7 @@ function AdminView({ onBusy, page, user, onUserUpdate, onNavigate }) {
                         ...(targetRole === 'editor' ? { roleType: userPageForm.roleType } : {})
                     })
                 });
-                const link = `${window.location.origin}/#/invite?token=${res.token}`;
+                const link = res.inviteUrl || `${window.location.origin}/#/invite?token=${res.token}`;
                 setUserPageForm((prev) => ({
                     ...prev,
                     submitting: false,
@@ -1369,7 +1376,7 @@ function AdminView({ onBusy, page, user, onUserUpdate, onNavigate }) {
                         ...(targetRole === 'editor' ? { roleType: createUserModal.roleType } : {})
                     })
                 });
-                const link = `${window.location.origin}/#/invite?token=${res.token}`;
+                const link = res.inviteUrl || `${window.location.origin}/#/invite?token=${res.token}`;
                 setCreateUserModal((prev) => prev ? {
                     ...prev,
                     submitting: false,
@@ -1722,6 +1729,7 @@ function AdminView({ onBusy, page, user, onUserUpdate, onNavigate }) {
                                 <small>Share this link with the user. They can open it, enter their name, and log in straight away.</small>
                             </label>
                             <div className="settings-actions">
+                                <button type="button" className="secondary" disabled={userPageForm.submitting} onClick={submitUserPageForm}>{userPageForm.submitting ? 'Sending…' : 'Resend invite email'}</button>
                                 <button type="button" className="primary" onClick={() => setUserPageForm((prev) => ({ ...prev, name: '', email: '', generatedLink: '', emailError: '', copied: false, error: '' }))}>Invite another user</button>
                             </div>
                         </div>
