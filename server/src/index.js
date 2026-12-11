@@ -541,12 +541,22 @@ app.get('/api/projects/:id', auth(['admin', 'editor', 'client']), async (req, re
     res.json(project);
 });
 
+const formatServerDeadline = (value) => new Date(value).toLocaleString('en-IN', {
+    day: 'numeric',
+    month: 'short',
+    year: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit',
+    hour12: true,
+    timeZone: 'Asia/Kolkata'
+});
+
 app.post('/api/projects', auth(['admin', 'client']), async (req, res, next) => {
     try {
         const project = await Project.create({ ...req.body, createdBy: req.user.id, status: 'Open' });
         const editors = await User.find({ role: 'editor', active: true });
         const baseUrl = getPublicBaseUrl(req);
-        const deadlineLabel = new Date(project.deadline).toLocaleString('en-IN', { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' });
+        const deadlineLabel = formatServerDeadline(project.deadline);
 
         await Promise.allSettled(editors.flatMap((editor) => {
             const loginUrl = `${baseUrl}/#/?email=${encodeURIComponent(editor.email)}&role=editor`;
@@ -590,7 +600,7 @@ app.post('/api/projects/:id/claim', auth(['editor']), async (req, res, next) => 
         ]);
 
         const editorName = editor?.name || 'An editor';
-        const deadline = new Date(project.deadline).toLocaleString('en-IN', { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' });
+        const deadline = formatServerDeadline(project.deadline);
         const emailText = `Project claimed\n\nProject: ${project.name}\nClient: ${project.clientName}\nAmount: ₹${project.amount}\nDeadline: ${deadline}\nEditor: ${editorName}\nEditor email: ${editor?.email || 'Not available'}\nEditor phone: ${editor?.phone || 'Not available'}\n\nPlease open befhue. to track the project.`;
         const whatsappText = `befhue.: “${project.name}” was claimed by ${editorName} (${editor?.phone || editor?.email || 'editor'}). Deadline: ${deadline}. Amount: ₹${project.amount}.`;
 
