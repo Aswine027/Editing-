@@ -10,7 +10,7 @@ import path from 'path';
 import fs from 'fs';
 import crypto from 'crypto';
 import { User, PendingSignup, Project, Submission, WalletTransaction, Payout, ProjectMessage, UserInvite } from './models.js';
-import { sendEmail, sendWhatsApp, mailTransport } from './notifications.js';
+import { sendEmail, sendWhatsApp, mailTransport, buildWelcomeEmail } from './notifications.js';
 
 const app = express();
 for (const method of ['get', 'post', 'patch', 'delete']) {
@@ -246,6 +246,11 @@ app.post('/api/admin/notifications/test', auth(['admin']), async (req, res, next
     } catch (error) { next(error); }
 });
 
+const getPublicBaseUrl = (req) => {
+    const raw = req.headers.origin || (process.env.VERCEL_PROJECT_PRODUCTION_URL ? `https://${process.env.VERCEL_PROJECT_PRODUCTION_URL}` : '') || process.env.CLIENT_URL || 'http://localhost:5173';
+    return String(raw).replace(/\/$/, '');
+};
+
 const createManagedUser = async (req, res, role) => {
     const name = String(req.body.name || '').trim();
     const email = String(req.body.email || '').toLowerCase().trim();
@@ -262,18 +267,48 @@ const createManagedUser = async (req, res, role) => {
         return res.status(409).json({ message: 'An account with this email already exists' });
     }
 
+    const roleType = role === 'editor' && req.body.roleType === 'Designer' ? 'Designer' : 'Editor';
     const passwordToHash = rawPassword || crypto.randomBytes(24).toString('hex');
     const created = await User.create({
         name,
         email,
         phone: phone || undefined,
         role,
-        roleType: role === 'editor' && req.body.roleType === 'Designer' ? 'Designer' : 'Editor',
+        roleType,
         password: await bcrypt.hash(passwordToHash, 10),
         active: true,
         emailVerified: true
     });
-    return res.status(201).json(await User.findById(created._id).select('-password'));
+
+    const baseUrl = getPublicBaseUrl(req);
+    const loginUrl = `${baseUrl}/#/?email=${encodeURIComponent(email)}&role=${role}`;
+    const roleLabel = role === 'admin' ? 'Admin' : roleType;
+
+    let emailSent = false;
+    let emailError = null;
+    if (mailTransport()) {
+        try {
+            const text = `Welcome to FrameFlow, ${name}!\n\nYour ${roleLabel} workspace account has been created.\n\nLogin Email: ${email}\nSign in link: ${loginUrl}\n\nOpen the link above and click "Send login OTP" to receive your 6-digit login code on this email.`;
+            const html = buildWelcomeEmail({
+                title: 'WELCOME TO FRAMEFLOW',
+                greeting: `Welcome to FrameFlow, ${name}!`,
+                message: `Your ${roleLabel} workspace account is ready. Click the button below to open FrameFlow and sign in using Email OTP with this email address.`,
+                roleLabel,
+                email,
+                buttonLabel: 'Sign in with Email OTP →',
+                actionUrl: loginUrl,
+                footer: 'No password is needed — simply enter the 6-digit OTP sent to your email whenever you sign in.'
+            });
+            await sendEmail(email, `Welcome to FrameFlow — Your ${roleLabel} account is ready`, text, html);
+            emailSent = true;
+        } catch (err) {
+            emailError = err?.message || 'Failed to send welcome email';
+            console.error('Welcome email warning:', emailError);
+        }
+    }
+
+    const userDoc = await User.findById(created._id).select('-password').lean();
+    return res.status(201).json({ ...userDoc, loginUrl, emailSent, emailError });
 };
 
 app.post('/api/admin/admins', auth(['admin']), async (req, res, next) => {
@@ -315,6 +350,7 @@ app.get('/api/admin/invites', auth(['admin']), async (req, res) => {
 
 app.post('/api/admin/invites', auth(['admin']), async (req, res, next) => {
     try {
+        const name = String(req.body.name || '').trim();
         const email = String(req.body.email || '').toLowerCase().trim();
         const role = req.body.role === 'admin' ? 'admin' : req.body.role === 'editor' ? 'editor' : null;
         if (!role || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
@@ -332,6 +368,7 @@ app.post('/api/admin/invites', auth(['admin']), async (req, res, next) => {
         const expiresAt = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000);
 
         const invite = await UserInvite.create({
+            name,
             email,
             role,
             roleType,
@@ -340,27 +377,40 @@ app.post('/api/admin/invites', auth(['admin']), async (req, res, next) => {
             expiresAt
         });
 
-        const baseUrl = String(req.headers.origin || process.env.CLIENT_URL || 'http://localhost:5173').replace(/\/$/, '');
+        const baseUrl = getPublicBaseUrl(req);
         const inviteUrl = `${baseUrl}/#/invite?token=${rawToken}`;
+        const inviter = await User.findById(req.user.id).select('name email').lean();
+        const inviterName = inviter?.name || inviter?.email || 'your Admin';
 
         let emailSent = false;
+        let emailError = null;
         if (mailTransport()) {
             try {
                 const roleLabel = role === 'admin' ? 'Admin' : roleType;
-                await sendEmail(
+                const greeting = name ? `Welcome to FrameFlow, ${name}!` : 'Welcome to FrameFlow!';
+                const text = `${greeting}\n\nYou have been invited by ${inviterName} to join the FrameFlow workspace as ${role === 'admin' ? 'an Admin' : `a ${roleLabel}`}.\n\nOpen your invite link below to activate your account and sign in (valid for 7 days):\n${inviteUrl}\n\nAfter setup, you can sign in anytime using this email (${email}) with Email OTP.`;
+                const html = buildWelcomeEmail({
+                    title: 'WORKSPACE INVITATION',
+                    greeting,
+                    message: `You have been invited by ${inviterName} to join FrameFlow as ${role === 'admin' ? 'an Admin' : `a ${roleLabel}`}. Click the button below to activate your account and enter the workspace.`,
+                    roleLabel,
                     email,
-                    `You're invited to FrameFlow (${roleLabel})`,
-                    `Hi,\n\nYou have been invited to join FrameFlow as ${role === 'admin' ? 'an Admin' : `a ${roleType}`}.\n\nOpen this invite link to create your account (valid for 7 days):\n${inviteUrl}\n\nAfter creating your account, you can sign in anytime using Email OTP.`
-                );
+                    buttonLabel: 'Accept Invite & Sign In →',
+                    actionUrl: inviteUrl,
+                    footer: 'This single-use invite link expires in 7 days. Once activated, you can sign in anytime using Email OTP with this email.'
+                });
+                await sendEmail(email, `Welcome to FrameFlow — Your ${roleLabel} invite link`, text, html);
                 emailSent = true;
             } catch (mailError) {
-                console.error('Invite email warning:', mailError?.message || mailError);
+                emailError = mailError?.message || 'Failed to send invite email';
+                console.error('Invite email warning:', emailError);
             }
         }
 
         res.status(201).json({
             invite: {
                 _id: invite._id,
+                name: invite.name,
                 email: invite.email,
                 role: invite.role,
                 roleType: invite.roleType,
@@ -369,7 +419,8 @@ app.post('/api/admin/invites', auth(['admin']), async (req, res, next) => {
             },
             token: rawToken,
             inviteUrl,
-            emailSent
+            emailSent,
+            emailError
         });
     } catch (error) { next(error); }
 });
@@ -393,6 +444,7 @@ app.get('/api/auth/invite', async (req, res) => {
     }
 
     res.json({
+        name: invite.name || '',
         email: invite.email,
         role: invite.role,
         roleType: invite.roleType,

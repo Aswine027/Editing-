@@ -73,6 +73,7 @@ const messageSchema = new mongoose.Schema({
 }, { timestamps: true });
 
 const userInviteSchema = new mongoose.Schema({
+    name: { type: String, trim: true, default: '' },
     email: { type: String, required: true, lowercase: true, trim: true, index: true },
     role: { type: String, enum: ['admin', 'editor'], required: true },
     roleType: { type: String, enum: ['Editor', 'Designer'], default: 'Editor' },

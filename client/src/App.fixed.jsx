@@ -260,7 +260,11 @@ function InviteAccept({ token, currentUser, onLogoutForInvite, onComplete, onBac
         setLoading(true);
         setLoadError('');
         api(`/api/auth/invite?token=${encodeURIComponent(token)}`)
-            .then((data) => { if (active) setInvite(data); })
+            .then((data) => {
+                if (!active) return;
+                setInvite(data);
+                if (data.name) setForm((prev) => prev.name ? prev : { ...prev, name: data.name });
+            })
             .catch((err) => { if (active) setLoadError(err.message); })
             .finally(() => { if (active) setLoading(false); });
         return () => { active = false; };
@@ -334,10 +338,22 @@ function InviteAccept({ token, currentUser, onLogoutForInvite, onComplete, onBac
     );
 }
 
+function getInitialLoginPrefill() {
+    const hash = window.location.hash || '';
+    const qIdx = hash.indexOf('?');
+    const params = qIdx >= 0 ? new URLSearchParams(hash.slice(qIdx + 1)) : new URLSearchParams(window.location.search || '');
+    const email = (params.get('email') || '').trim();
+    const rawRole = (params.get('role') || '').toLowerCase();
+    return {
+        email,
+        role: rawRole === 'editor' ? 'editor' : 'admin'
+    };
+}
+
 function Login({ onLogin }) {
-    const [role, setRole] = useState('admin');
+    const [role, setRole] = useState(() => getInitialLoginPrefill().role);
     const [flow, setFlow] = useState('login');
-    const [form, setForm] = useState({ email: '', otp: '' });
+    const [form, setForm] = useState(() => ({ email: getInitialLoginPrefill().email, otp: '' }));
     const [error, setError] = useState('');
     const [notice, setNotice] = useState('');
     const [busy, setBusy] = useState(false);
@@ -1268,6 +1284,7 @@ function AdminView({ onBusy, page, user, onUserUpdate, onNavigate }) {
                 const res = await api('/api/admin/invites', {
                     method: 'POST',
                     body: JSON.stringify({
+                        ...(userPageForm.name.trim() ? { name: userPageForm.name.trim() } : {}),
                         email: userPageForm.email,
                         role: targetRole,
                         ...(targetRole === 'editor' ? { roleType: userPageForm.roleType } : {})
@@ -1279,6 +1296,7 @@ function AdminView({ onBusy, page, user, onUserUpdate, onNavigate }) {
                     submitting: false,
                     generatedLink: link,
                     emailSent: Boolean(res.emailSent),
+                    emailError: res.emailError || '',
                     error: ''
                 }));
                 await load();
@@ -1293,7 +1311,12 @@ function AdminView({ onBusy, page, user, onUserUpdate, onNavigate }) {
                 ...(userPageForm.password ? { password: userPageForm.password } : {})
             };
             const created = await api(endpoint, { method: 'POST', body: JSON.stringify(payload) });
-            setAccountNotice(`${targetRole === 'admin' ? 'Admin' : 'Editor'} account created for ${created.name} (${created.email}). They can sign in with Email OTP.`);
+            const emailNote = created.emailSent
+                ? 'Welcome email with login link sent!'
+                : created.emailError
+                    ? `Welcome email could not be sent (${created.emailError}), but they can still sign in with Email OTP.`
+                    : 'They can sign in immediately with Email OTP.';
+            setAccountNotice(`${targetRole === 'admin' ? 'Admin' : 'Editor'} account created for ${created.name} (${created.email}). ${emailNote}`);
             setUserPageForm((prev) => ({ ...prev, name: '', email: '', phone: '', password: '', submitting: false, error: '' }));
             await load();
         } catch (e) {
@@ -1340,6 +1363,7 @@ function AdminView({ onBusy, page, user, onUserUpdate, onNavigate }) {
                 const res = await api('/api/admin/invites', {
                     method: 'POST',
                     body: JSON.stringify({
+                        ...(createUserModal.name.trim() ? { name: createUserModal.name.trim() } : {}),
                         email: createUserModal.email,
                         role: targetRole,
                         ...(targetRole === 'editor' ? { roleType: createUserModal.roleType } : {})
@@ -1351,6 +1375,7 @@ function AdminView({ onBusy, page, user, onUserUpdate, onNavigate }) {
                     submitting: false,
                     generatedLink: link,
                     emailSent: Boolean(res.emailSent),
+                    emailError: res.emailError || '',
                     error: ''
                 } : prev);
                 await load();
@@ -1366,7 +1391,12 @@ function AdminView({ onBusy, page, user, onUserUpdate, onNavigate }) {
             };
             const created = await api(endpoint, { method: 'POST', body: JSON.stringify(payload) });
             setCreateUserModal(null);
-            setAccountNotice(`${targetRole === 'admin' ? 'Admin' : 'Editor'} account created for ${created.name} (${created.email}). They can sign in with Email OTP.`);
+            const emailNote = created.emailSent
+                ? 'Welcome email with login link sent!'
+                : created.emailError
+                    ? `Welcome email failed (${created.emailError}), but they can still sign in with Email OTP.`
+                    : 'They can sign in immediately with Email OTP.';
+            setAccountNotice(`${targetRole === 'admin' ? 'Admin' : 'Editor'} account created for ${created.name} (${created.email}). ${emailNote}`);
             await load();
         } catch (e) {
             setCreateUserModal((prev) => prev ? { ...prev, submitting: false, error: e.message } : prev);
@@ -1681,8 +1711,9 @@ function AdminView({ onBusy, page, user, onUserUpdate, onNavigate }) {
                     {userPageForm.generatedLink ? (
                         <div className="invite-link-result">
                             <div className="login-notice" role="status">
-                                ✓ Invite link generated for <strong>{userPageForm.email}</strong> ({userPageForm.role === 'admin' ? 'Admin' : userPageForm.roleType}){userPageForm.emailSent ? ' and sent by email.' : '.'}
+                                ✓ Welcome invite link generated for <strong>{userPageForm.email}</strong> ({userPageForm.role === 'admin' ? 'Admin' : userPageForm.roleType}){userPageForm.emailSent ? ' and sent with a welcome email!' : '.'}
                             </div>
+                            {userPageForm.emailError && <div className="alert">Email warning: {userPageForm.emailError} — copy and share the invite link manually below.</div>}
                             <label className="payout-field">Shareable invite link (valid 7 days)
                                 <div className="invite-copy-row">
                                     <input readOnly value={userPageForm.generatedLink} onFocus={(e) => e.target.select()} />
@@ -1691,17 +1722,15 @@ function AdminView({ onBusy, page, user, onUserUpdate, onNavigate }) {
                                 <small>Share this link with the user. They can open it, enter their name, and log in straight away.</small>
                             </label>
                             <div className="settings-actions">
-                                <button type="button" className="primary" onClick={() => setUserPageForm((prev) => ({ ...prev, email: '', generatedLink: '', copied: false, error: '' }))}>Invite another user</button>
+                                <button type="button" className="primary" onClick={() => setUserPageForm((prev) => ({ ...prev, name: '', email: '', generatedLink: '', emailError: '', copied: false, error: '' }))}>Invite another user</button>
                             </div>
                         </div>
                     ) : (
                         <form onSubmit={submitUserPageForm}>
                             {userPageForm.error && <div className="alert create-user-alert">{userPageForm.error}</div>}
-                            {userPageForm.mode === 'direct' && (
-                                <label>Full name
-                                    <input required placeholder={userPageForm.role === 'admin' ? 'e.g. Karthik' : 'e.g. Arun Kumar'} value={userPageForm.name} onChange={(e) => setUserPageForm((prev) => ({ ...prev, name: e.target.value }))} />
-                                </label>
-                            )}
+                            <label>{userPageForm.mode === 'invite' ? 'Full name (optional — for welcome email)' : 'Full name'}
+                                <input required={userPageForm.mode === 'direct'} placeholder={userPageForm.role === 'admin' ? 'e.g. Karthik' : 'e.g. Arun Kumar'} value={userPageForm.name} onChange={(e) => setUserPageForm((prev) => ({ ...prev, name: e.target.value }))} />
+                            </label>
                             <label>Email address
                                 <input type="email" required placeholder="newuser@example.com" value={userPageForm.email} onChange={(e) => setUserPageForm((prev) => ({ ...prev, email: e.target.value }))} />
                             </label>
@@ -2032,8 +2061,9 @@ function AdminView({ onBusy, page, user, onUserUpdate, onNavigate }) {
                     {createUserModal.generatedLink ? (
                         <div className="invite-link-result">
                             <div className="login-notice" role="status">
-                                ✓ Invite link generated for <strong>{createUserModal.email}</strong> ({createUserModal.role === 'admin' ? 'Admin' : createUserModal.roleType}){createUserModal.emailSent ? ' and sent by email.' : '.'}
+                                ✓ Welcome invite link generated for <strong>{createUserModal.email}</strong> ({createUserModal.role === 'admin' ? 'Admin' : createUserModal.roleType}){createUserModal.emailSent ? ' and sent with a welcome email!' : '.'}
                             </div>
+                            {createUserModal.emailError && <div className="alert">Email warning: {createUserModal.emailError} — copy and share the invite link manually below.</div>}
                             <label className="payout-field">Shareable invite link (valid 7 days)
                                 <div className="invite-copy-row">
                                     <input readOnly value={createUserModal.generatedLink} onFocus={(e) => e.target.select()} />
@@ -2042,18 +2072,16 @@ function AdminView({ onBusy, page, user, onUserUpdate, onNavigate }) {
                                 <small>When the user opens this link, they can enter their name and sign straight in.</small>
                             </label>
                             <div className="payout-dialog-actions">
-                                <button type="button" className="secondary" onClick={() => setCreateUserModal((prev) => prev ? { ...prev, email: '', generatedLink: '', copied: false, error: '' } : prev)}>Invite another</button>
+                                <button type="button" className="secondary" onClick={() => setCreateUserModal((prev) => prev ? { ...prev, name: '', email: '', generatedLink: '', emailError: '', copied: false, error: '' } : prev)}>Invite another</button>
                                 <button type="button" className="primary" onClick={closeCreateUserModal}>Done</button>
                             </div>
                         </div>
                     ) : (
                         <form onSubmit={submitCreateUser}>
                             {createUserModal.error && <div className="alert">{createUserModal.error}</div>}
-                            {createUserModal.mode === 'direct' && (
-                                <label className="payout-field">Full name
-                                    <input required autoFocus placeholder={createUserModal.role === 'admin' ? 'e.g. Karthik' : 'e.g. Arun Kumar'} value={createUserModal.name} onChange={(e) => setCreateUserModal((prev) => prev ? { ...prev, name: e.target.value } : prev)} />
-                                </label>
-                            )}
+                            <label className="payout-field">{createUserModal.mode === 'invite' ? 'Full name (optional — for welcome email)' : 'Full name'}
+                                <input required={createUserModal.mode === 'direct'} autoFocus placeholder={createUserModal.role === 'admin' ? 'e.g. Karthik' : 'e.g. Arun Kumar'} value={createUserModal.name} onChange={(e) => setCreateUserModal((prev) => prev ? { ...prev, name: e.target.value } : prev)} />
+                            </label>
                             <label className="payout-field">Email address
                                 <input type="email" required autoFocus={createUserModal.mode === 'invite'} placeholder="newuser@example.com" value={createUserModal.email} onChange={(e) => setCreateUserModal((prev) => prev ? { ...prev, email: e.target.value } : prev)} />
                             </label>
