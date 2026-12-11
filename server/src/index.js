@@ -10,7 +10,7 @@ import path from 'path';
 import fs from 'fs';
 import crypto from 'crypto';
 import { User, PendingSignup, Project, Submission, WalletTransaction, Payout, ProjectMessage, UserInvite } from './models.js';
-import { sendEmail, sendWhatsApp, mailTransport, buildWelcomeEmail, buildNewProjectEmail } from './notifications.js';
+import { sendEmail, sendWhatsApp, mailTransport, buildWelcomeEmail, buildNewProjectEmail, buildBrandedEmail } from './notifications.js';
 
 const app = express();
 for (const method of ['get', 'post', 'patch', 'delete']) {
@@ -25,15 +25,23 @@ const isVercel = Boolean(process.env.VERCEL);
 
 const generateOtp = () => String(crypto.randomInt(100000, 1000000));
 const hashOtp = (otp) => crypto.createHash('sha256').update(String(otp)).digest('hex');
+const normalizeSubmissionLink = (raw) => {
+    const trimmed = String(raw || '').trim();
+    if (!trimmed) return '';
+    if (/^(drive\.google\.com|docs\.google\.com|youtube\.com|www\.youtube\.com|m\.youtube\.com|youtu\.be)\//i.test(trimmed)) {
+        return `https://${trimmed}`;
+    }
+    return trimmed;
+};
 const isValidSubmissionLink = (raw) => {
     try {
-        const url = new URL((raw || '').trim());
+        const url = new URL(normalizeSubmissionLink(raw));
         if (!['http:', 'https:'].includes(url.protocol)) return false;
         const host = url.hostname.toLowerCase();
         const pathName = url.pathname || '';
         const hasPathOrQuery = (pathName && pathName !== '/') || url.search.length > 1;
         if (host === 'drive.google.com' || host === 'docs.google.com') {
-            return /^\/(file\/d\/|drive\/(u\/\d+\/)?folders\/|open)/i.test(pathName + url.search) || hasPathOrQuery;
+            return /^\/(file\/d\/|drive\/(u\/\d+\/)?folders\/|open|uc)/i.test(pathName + url.search) || hasPathOrQuery;
         }
         if (['youtube.com', 'www.youtube.com', 'm.youtube.com'].includes(host)) {
             return (pathName === '/watch' && url.searchParams.has('v')) || /^\/(shorts|embed|live)\/[^/]+/i.test(pathName);
@@ -623,7 +631,7 @@ app.post('/api/projects/:id/submissions', auth(['editor']), async (req, res, nex
         if (project.deadline && new Date() > new Date(project.deadline)) {
             return res.status(400).json({ message: 'Submission time expired (00:00:00). Contact admin to extend the deadline.' });
         }
-        const finalLink = (req.body.link || '').trim();
+        const finalLink = normalizeSubmissionLink(req.body.link);
         if (!isValidSubmissionLink(finalLink)) {
             return res.status(400).json({ message: 'Only a valid Google Drive or YouTube video/folder link is allowed' });
         }
@@ -638,9 +646,26 @@ app.post('/api/projects/:id/submissions', auth(['editor']), async (req, res, nex
         ]);
         const adminEmails = [...new Set([process.env.ADMIN_EMAIL, ...admins.map((a) => a.email)].filter(Boolean))];
         const editorLabel = editor?.name || 'An editor';
-        const mailText = `New video submitted for review\n\nProject: ${project.name}\nClient: ${project.clientName}\nEditor: ${editorLabel} (${editor?.email || ''})\nFinal video link: ${finalLink}\n\nOpen befhue. Review queue to approve or request revisions.`;
+        const baseUrl = getPublicBaseUrl(req);
+        const reviewUrl = `${baseUrl}/#/review`;
+        const mailText = `New video submitted for review\n\nProject: ${project.name}\nClient: ${project.clientName}\nEditor: ${editorLabel} (${editor?.email || ''})\nFinal video link: ${finalLink}\n\nOpen befhue. Review queue:\n${reviewUrl}`;
+        const mailHtml = buildBrandedEmail({
+            title: 'READY FOR REVIEW',
+            greeting: `New submission: ${project.name}`,
+            message: `${editorLabel} submitted a final video link for your review. Open the link or review queue below to approve or request rework.`,
+            detailRows: [
+                ['Project', project.name],
+                ['Client', project.clientName],
+                ['Editor', editor?.email ? `${editorLabel} (${editor.email})` : editorLabel],
+                ['Amount', `₹${project.amount}`],
+                ['Video Link', finalLink]
+            ],
+            buttonLabel: 'Open Review Queue →',
+            actionUrl: reviewUrl,
+            footer: 'You can approve this submission or send voice rework instructions from the Review queue.'
+        });
         await Promise.allSettled([
-            ...adminEmails.map((email) => sendEmail(email, `Ready for review: ${project.name}`, mailText)),
+            ...adminEmails.map((email) => sendEmail(email, `Ready for review: ${project.name}`, mailText, mailHtml)),
             ...admins.map((admin) => sendWhatsApp(admin.phone, `befhue.: ${editorLabel} submitted "${project.name}" for review. Link: ${finalLink}`))
         ]);
 

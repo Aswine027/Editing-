@@ -181,15 +181,23 @@ const verifyUpiPaymentScreenshot = async (file) => {
         URL.revokeObjectURL(objectUrl);
     }
 };
+const normalizeSubmissionLink = (raw) => {
+    const trimmed = String(raw || '').trim();
+    if (!trimmed) return '';
+    if (/^(drive\.google\.com|docs\.google\.com|youtube\.com|www\.youtube\.com|m\.youtube\.com|youtu\.be)\//i.test(trimmed)) {
+        return `https://${trimmed}`;
+    }
+    return trimmed;
+};
 const isValidSubmissionLink = (raw) => {
     try {
-        const url = new URL((raw || '').trim());
+        const url = new URL(normalizeSubmissionLink(raw));
         if (!['http:', 'https:'].includes(url.protocol)) return false;
         const host = url.hostname.toLowerCase();
         const pathName = url.pathname || '';
         const hasPathOrQuery = (pathName && pathName !== '/') || url.search.length > 1;
         if (host === 'drive.google.com' || host === 'docs.google.com') {
-            return /^\/(file\/d\/|drive\/(u\/\d+\/)?folders\/|open)/i.test(pathName + url.search) || hasPathOrQuery;
+            return /^\/(file\/d\/|drive\/(u\/\d+\/)?folders\/|open|uc)/i.test(pathName + url.search) || hasPathOrQuery;
         }
         if (['youtube.com', 'www.youtube.com', 'm.youtube.com'].includes(host)) {
             return (pathName === '/watch' && url.searchParams.has('v')) || /^\/(shorts|embed|live)\/[^/]+/i.test(pathName);
@@ -756,6 +764,7 @@ function EditorView({ onBusy, page, user, onUserUpdate, onNavigate }) {
     const [selectedProject, setSelectedProject] = useState(null);
     const [chatProject, setChatProject] = useState(null);
     const [modalLink, setModalLink] = useState('');
+    const [modalError, setModalError] = useState('');
     const [nowMs, setNowMs] = useState(() => Date.now());
     const [error, setError] = useState('');
     const [notice, setNotice] = useState('');
@@ -814,28 +823,33 @@ function EditorView({ onBusy, page, user, onUserUpdate, onNavigate }) {
         catch (err) { setError(err.message); }
         finally { onBusy(false); }
     };
-    const submit = async (project, link) => {
-        const trimmed = (link || '').trim();
-        if (!trimmed) {
-            setError('Paste a Google Drive or YouTube link before submitting.');
+    const submit = async (project, link, fromModal = false) => {
+        const normalized = normalizeSubmissionLink(link);
+        if (!normalized) {
+            const msg = 'Paste a Google Drive or YouTube link before submitting.';
+            if (fromModal) setModalError(msg); else setError(msg);
             return false;
         }
-        if (!isValidSubmissionLink(trimmed)) {
-            setError('Only a valid Google Drive or YouTube video/folder link is allowed.');
+        if (!isValidSubmissionLink(normalized)) {
+            const msg = 'Only a valid Google Drive or YouTube video/folder link is allowed.';
+            if (fromModal) setModalError(msg); else setError(msg);
             return false;
         }
         setSubmittingId(project._id);
         setError('');
+        setModalError('');
         setNotice('');
         try {
-            await api(`/api/projects/${project._id}/submissions`, { method: 'POST', body: JSON.stringify({ link: trimmed }) });
+            await api(`/api/projects/${project._id}/submissions`, { method: 'POST', body: JSON.stringify({ link: normalized }) });
             setModalLink('');
+            setModalError('');
             setSelectedProject(null);
             await load();
             setNotice(`Submitted "${project.name}" — sent to Admin for review.`);
             return true;
         }
         catch (err) {
+            if (fromModal) setModalError(err.message);
             setError(err.message);
             return false;
         }
@@ -872,7 +886,7 @@ function EditorView({ onBusy, page, user, onUserUpdate, onNavigate }) {
             {openProjects.length > 0 && <div className="marketplace-alert" role="alert"><span className="alert-bell">🔔</span><div><strong>{openProjects.length} new project{openProjects.length === 1 ? '' : 's'} available</strong><p>Open Details to review brief, footage &amp; deadline before accepting.</p></div><b>{openProjects.length}</b></div>}
             <div className="market-summary"><div><small>Available projects</small><strong>{openProjects.length}</strong></div><div><small>My active work</small><strong>{mine.filter((project) => project.status !== 'Completed').length}</strong></div><div><small>Completed</small><strong>{mine.filter((project) => project.status === 'Completed').length}</strong></div></div>
             <div className="section-head"><div><p className="eyebrow">AVAILABLE NOW</p><h2>Open projects <span>{openProjects.length}</span></h2></div></div>
-            <div className="project-grid">{openProjects.map((project) => <ProjectCard key={project._id} project={project} nowMs={nowMs} onViewDetails={(p) => { setModalLink(''); setSelectedProject(p); }} />)}{openProjects.length === 0 && <div className="empty">No open projects right now.</div>}</div>
+            <div className="project-grid">{openProjects.map((project) => <ProjectCard key={project._id} project={project} nowMs={nowMs} onViewDetails={(p) => { setModalLink(''); setModalError(''); setSelectedProject(p); }} />)}{openProjects.length === 0 && <div className="empty">No open projects right now.</div>}</div>
         </>}
         {page === 'projects' && <>
             <Header title="My projects" subtitle="Track submissions, live countdown timers, and completed work." />
@@ -885,7 +899,7 @@ function EditorView({ onBusy, page, user, onUserUpdate, onNavigate }) {
             <div className="status-filter" role="tablist">
                 {[['All', mine.length], ['In Progress', mine.filter((p) => p.status === 'In Progress').length], ['Submitted', mine.filter((p) => ['Submitted', 'Revision Requested'].includes(p.status)).length], ['Completed', mine.filter((p) => p.status === 'Completed').length]].map(([label, count]) => <button key={label} type="button" className={filter === label ? 'active' : ''} aria-selected={filter === label} onClick={() => setFilter(label)}><span>{label}</span><b>{count}</b></button>)}
             </div>
-            <div className="project-grid">{filtered.map((project) => <ProjectCard key={project._id} project={project} submission={latestSubmissionByProject[project._id]} nowMs={nowMs} onViewDetails={(p) => { setModalLink(''); setSelectedProject(p); }} onOpenChat={(p) => setChatProject(p)} onSubmit={submit} submittingId={submittingId} />)}{filtered.length === 0 && <div className="empty"><strong>No projects here</strong><p>Accepted projects will appear here with their live deadline timer.</p></div>}</div>
+            <div className="project-grid">{filtered.map((project) => <ProjectCard key={project._id} project={project} submission={latestSubmissionByProject[project._id]} nowMs={nowMs} onViewDetails={(p) => { setModalLink(''); setModalError(''); setSelectedProject(p); }} onOpenChat={(p) => setChatProject(p)} onSubmit={submit} submittingId={submittingId} />)}{filtered.length === 0 && <div className="empty"><strong>No projects here</strong><p>Accepted projects will appear here with their live deadline timer.</p></div>}</div>
         </>}
         {page === 'wallet' && <>
             <Header title="Wallet & payments" subtitle="Track approved earnings, inspect payout proofs, and confirm payments." />
@@ -1043,63 +1057,65 @@ function EditorView({ onBusy, page, user, onUserUpdate, onNavigate }) {
             </div>
         </>}
         {selectedProject && (() => {
-            const modalCountdown = formatCountdown(selectedProject.deadline, nowMs);
-            const modalSubmission = latestSubmissionByProject[selectedProject._id];
-            const canSubmitInModal = selectedProject.status === 'In Progress' || selectedProject.status === 'Revision Requested';
-            const isAlreadySubmitted = ['Submitted', 'Admin Approved', 'Completed'].includes(selectedProject.status);
+            const activeProject = projects.find((item) => item._id === selectedProject._id) || selectedProject;
+            const modalCountdown = formatCountdown(activeProject.deadline, nowMs);
+            const modalSubmission = latestSubmissionByProject[activeProject._id];
+            const canSubmitInModal = activeProject.status === 'In Progress' || activeProject.status === 'Revision Requested';
+            const isAlreadySubmitted = ['Submitted', 'Admin Approved', 'Completed'].includes(activeProject.status);
             return <div className="payout-overlay" onMouseDown={(event) => { if (event.target === event.currentTarget) setSelectedProject(null); }}>
                 <section className="payout-dialog project-detail-dialog" role="dialog" aria-modal="true" aria-labelledby="project-detail-title">
                     <div className="payout-dialog-heading">
                         <div>
-                            <p className="eyebrow">{selectedProject.clientName}</p>
-                            <h2 id="project-detail-title">{selectedProject.name}</h2>
+                            <p className="eyebrow">{activeProject.clientName}</p>
+                            <h2 id="project-detail-title">{activeProject.name}</h2>
                         </div>
                         <button type="button" className="payout-close" aria-label="Close project details" onClick={() => setSelectedProject(null)}>×</button>
                     </div>
                     <div className="project-detail-badges">
-                        <span className={`status ${statusClass(selectedProject.status)}`}>{statusLabel(selectedProject.status)}</span>
-                        <strong className="project-detail-amount">{money(selectedProject.amount)}</strong>
+                        <span className={`status ${statusClass(activeProject.status)}`}>{statusLabel(activeProject.status)}</span>
+                        <strong className="project-detail-amount">{money(activeProject.amount)}</strong>
                     </div>
-                    {selectedProject.status === 'Revision Requested' && (modalSubmission?.comment || modalSubmission?.voiceNoteUrl) && (
+                    {activeProject.status === 'Revision Requested' && (modalSubmission?.comment || modalSubmission?.voiceNoteUrl) && (
                         <div className="revision-note">
                             <strong>⚠ Admin Rework feedback:</strong> {modalSubmission.comment || 'Listen to the voice message below.'}
                             {modalSubmission.voiceNoteUrl && <audio className="voice-player" controls src={modalSubmission.voiceNoteUrl} preload="metadata" />}
                         </div>
                     )}
                     <div className={`countdown-banner ${isAlreadySubmitted ? 'is-submitted' : modalCountdown.expired ? 'is-expired' : modalCountdown.urgent ? 'is-urgent' : ''}`}>
-                        <span>{isAlreadySubmitted ? `✓ ${selectedProject.status}` : modalCountdown.expired ? '⚠ Deadline ended' : selectedProject.status === 'Open' ? '◷ Time given until deadline' : '◷ Reverse countdown'}</span>
-                        <strong>{isAlreadySubmitted ? formatDeadline(selectedProject.deadline) : modalCountdown.label}</strong>
+                        <span>{isAlreadySubmitted ? `✓ ${activeProject.status}` : modalCountdown.expired ? '⚠ Deadline ended' : activeProject.status === 'Open' ? '◷ Time given until deadline' : '◷ Reverse countdown'}</span>
+                        <strong>{isAlreadySubmitted ? formatDeadline(activeProject.deadline) : modalCountdown.label}</strong>
                     </div>
                     <dl className="editor-detail-grid">
-                        <div><dt>Deadline</dt><dd>{formatDeadline(selectedProject.deadline)}</dd></div>
-                        <div><dt>Payout</dt><dd>{money(selectedProject.amount)}</dd></div>
+                        <div><dt>Deadline</dt><dd>{formatDeadline(activeProject.deadline)}</dd></div>
+                        <div><dt>Payout</dt><dd>{money(activeProject.amount)}</dd></div>
                     </dl>
                     <div className="project-detail-brief">
                         <strong>Project brief</strong>
-                        <p>{selectedProject.description}</p>
+                        <p>{activeProject.description}</p>
                     </div>
                     <div className="project-detail-links">
-                        {selectedProject.footageLink && <a className="video-link" href={selectedProject.footageLink} target="_blank" rel="noreferrer">📁 Open raw footage ↗</a>}
-                        {selectedProject.referenceLink && <a className="video-link" href={selectedProject.referenceLink} target="_blank" rel="noreferrer">▶ Open reference video ↗</a>}
+                        {activeProject.footageLink && <a className="video-link" href={activeProject.footageLink} target="_blank" rel="noreferrer">📁 Open raw footage ↗</a>}
+                        {activeProject.referenceLink && <a className="video-link" href={activeProject.referenceLink} target="_blank" rel="noreferrer">▶ Open reference video ↗</a>}
                     </div>
                     {canSubmitInModal && (
-                        <div className="project-detail-submit">
-                            <label className="payout-field">{selectedProject.status === 'Revision Requested' ? 'Upload updated video link (Google Drive / YouTube)' : 'Final video link (Google Drive / YouTube)'}
+                        <form className="project-detail-submit" onSubmit={(e) => { e.preventDefault(); submit(activeProject, modalLink, true); }}>
+                            {modalError && <div className="alert">{modalError}</div>}
+                            <label className="payout-field">{activeProject.status === 'Revision Requested' ? 'Upload updated video link (Google Drive / YouTube)' : 'Final video link (Google Drive / YouTube)'}
                                 <div className="submit-row">
-                                    <input placeholder="https://drive.google.com/..." value={modalLink} disabled={modalCountdown.expired || submittingId === selectedProject._id} onChange={(e) => setModalLink(e.target.value)} />
-                                    <button type="button" className="primary" disabled={modalCountdown.expired || submittingId === selectedProject._id} onClick={() => submit(selectedProject, modalLink)}>{submittingId === selectedProject._id ? 'Sending…' : selectedProject.status === 'Revision Requested' ? 'Upload again' : 'Submit for review'}</button>
+                                    <input required placeholder="https://drive.google.com/..." value={modalLink} disabled={modalCountdown.expired || submittingId === activeProject._id} onChange={(e) => { setModalLink(e.target.value); setModalError(''); }} />
+                                    <button type="submit" className="primary" disabled={modalCountdown.expired || submittingId === activeProject._id}>{submittingId === activeProject._id ? 'Sending…' : activeProject.status === 'Revision Requested' ? 'Upload again' : 'Submit for review'}</button>
                                 </div>
                             </label>
                             {modalCountdown.expired && <small className="countdown-expired-note">00:00:00 reached — contact admin to extend the deadline.</small>}
-                        </div>
+                        </form>
                     )}
                     <div className="payout-dialog-actions">
                         <button type="button" className="secondary" onClick={() => setSelectedProject(null)}>Close</button>
-                        {selectedProject.status !== 'Open' && (
-                            <button type="button" className="secondary" onClick={() => { const target = selectedProject; setSelectedProject(null); setChatProject(target); }}>💬 Chat with Admin</button>
+                        {activeProject.status !== 'Open' && (
+                            <button type="button" className="secondary" onClick={() => { const target = activeProject; setSelectedProject(null); setChatProject(target); }}>💬 Chat with Admin</button>
                         )}
-                        {selectedProject.status === 'Open' && (
-                            <button type="button" className="primary" disabled={modalCountdown.expired} onClick={() => claim(selectedProject)}>
+                        {activeProject.status === 'Open' && (
+                            <button type="button" className="primary" disabled={modalCountdown.expired} onClick={() => claim(activeProject)}>
                                 {modalCountdown.expired ? 'Deadline passed' : 'Accept project →'}
                             </button>
                         )}
