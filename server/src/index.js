@@ -10,7 +10,7 @@ import path from 'path';
 import fs from 'fs';
 import crypto from 'crypto';
 import { User, PendingSignup, Project, Submission, WalletTransaction, Payout, ProjectMessage, UserInvite } from './models.js';
-import { sendEmail, sendWhatsApp, mailTransport, buildWelcomeEmail } from './notifications.js';
+import { sendEmail, sendWhatsApp, mailTransport, buildWelcomeEmail, buildNewProjectEmail } from './notifications.js';
 
 const app = express();
 for (const method of ['get', 'post', 'patch', 'delete']) {
@@ -545,10 +545,18 @@ app.post('/api/projects', auth(['admin', 'client']), async (req, res, next) => {
     try {
         const project = await Project.create({ ...req.body, createdBy: req.user.id, status: 'Open' });
         const editors = await User.find({ role: 'editor', active: true });
-        await Promise.all(editors.flatMap((editor) => [
-            sendEmail(editor.email, 'New editing project available', `${project.name} is open. Deadline: ${new Date(project.deadline).toLocaleDateString()}`),
-            sendWhatsApp(editor.phone, `New project: ${project.name}. Quoted: ₹${project.amount}. Login to befhue. to claim it.`)
-        ]));
+        const baseUrl = getPublicBaseUrl(req);
+        const deadlineLabel = new Date(project.deadline).toLocaleString('en-IN', { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' });
+
+        await Promise.allSettled(editors.flatMap((editor) => {
+            const loginUrl = `${baseUrl}/#/?email=${encodeURIComponent(editor.email)}&role=editor`;
+            const text = `New Project on befhue.\n\nProject: ${project.name}\nClient: ${project.clientName}\nAmount: ₹${project.amount}\nDeadline: ${deadlineLabel}\nDescription: ${project.description}\n\nSign in to accept this project:\n${loginUrl}`;
+            const html = buildNewProjectEmail({ editorName: editor.name, project, deadlineLabel, loginUrl });
+            return [
+                sendEmail(editor.email, `New Project: ${project.name} (₹${project.amount})`, text, html),
+                sendWhatsApp(editor.phone, `New project: ${project.name}. Quoted: ₹${project.amount}. Deadline: ${deadlineLabel}. Login to befhue. to claim it: ${loginUrl}`)
+            ];
+        }));
         res.status(201).json(project);
     } catch (error) { next(error); }
 });
