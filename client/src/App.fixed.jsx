@@ -45,9 +45,79 @@ const api = async (path, options = {}) => {
     return data;
 };
 
+const apiBlob = async (path, options = {}) => {
+    const token = localStorage.getItem('frameflow_token');
+    const headers = { ...(options.headers || {}) };
+    if (token) headers.Authorization = `Bearer ${token}`;
+    if (options.body && !(options.body instanceof FormData)) headers['Content-Type'] = 'application/json';
+    const isLocalHost = typeof window !== 'undefined' && ['localhost', '127.0.0.1'].includes(window.location.hostname);
+    let response;
+    try {
+        response = await fetch(path, { ...options, headers });
+    } catch {
+        if (isLocalHost) {
+            response = await fetch(`http://127.0.0.1:5000${path}`, { ...options, headers });
+        } else {
+            throw new Error('Network connection interrupted.');
+        }
+    }
+    if (!response.ok) {
+        const text = await response.text().catch(() => '');
+        let msg = `Request failed (${response.status})`;
+        try { msg = JSON.parse(text)?.message || msg; } catch {}
+        throw new Error(msg);
+    }
+    return response.blob();
+};
+
 const money = (value) => new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR', maximumFractionDigits: 0 }).format(value || 0);
 const statusClass = (status) => status?.toLowerCase().replaceAll(' ', '-');
 const statusLabel = (status) => status === 'Revision Requested' ? 'Rework' : status;
+const ROLE_OPTIONS = [
+    { value: 'client', label: 'Client Dashboard', shortLabel: 'Client', icon: '◈', desc: 'Post projects & approve deliveries' },
+    { value: 'editor', label: 'Editor Dashboard', shortLabel: 'Editor', icon: '▶', desc: 'Claim & deliver edits' },
+    { value: 'project_manager', label: 'Project Manager', shortLabel: 'Project Manager', icon: '▣', desc: 'Coordinate projects & reviews' },
+    { value: 'admin', label: 'Admin Dashboard', shortLabel: 'Admin', icon: '♙', desc: 'Projects, payouts & team access' }
+];
+const RoleIcon = ({ role }) => {
+    if (role === 'client') {
+        return <svg viewBox="0 0 20 20" fill="none" aria-hidden="true"><rect x="3" y="4" width="14" height="12" rx="2.5" stroke="currentColor" strokeWidth="1.6" /><path d="M7 10.2l2 2 4-4.2" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" /></svg>;
+    }
+    if (role === 'editor') {
+        return <svg viewBox="0 0 20 20" fill="none" aria-hidden="true"><rect x="2.8" y="4.2" width="14.4" height="11.6" rx="2.5" stroke="currentColor" strokeWidth="1.6" /><path d="M8.5 7.5l4.4 2.5-4.4 2.5V7.5z" fill="currentColor" /></svg>;
+    }
+    if (role === 'project_manager') {
+        return <svg viewBox="0 0 20 20" fill="none" aria-hidden="true"><rect x="3" y="3.5" width="6" height="6" rx="1.4" stroke="currentColor" strokeWidth="1.6" /><rect x="11" y="3.5" width="6" height="6" rx="1.4" stroke="currentColor" strokeWidth="1.6" /><rect x="3" y="11" width="14" height="5.5" rx="1.5" stroke="currentColor" strokeWidth="1.6" /></svg>;
+    }
+    return <svg viewBox="0 0 20 20" fill="none" aria-hidden="true"><path d="M10 3l5.5 2.4v4.4c0 3.6-2.3 6.5-5.5 7.7-3.2-1.2-5.5-4.1-5.5-7.7V5.4L10 3z" stroke="currentColor" strokeWidth="1.6" strokeLinejoin="round" /><path d="M7.8 10.2l1.6 1.6 3-3.2" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" /></svg>;
+};
+function RoleSelectorGrid({ value, onChange, disabled = false, className = '', ariaLabel = 'Account type' }) {
+    return (
+        <div className={`role-selector is-four ${className}`.trim()} aria-label={ariaLabel}>
+            {ROLE_OPTIONS.map((item) => {
+                const active = value === item.value;
+                return (
+                    <button key={item.value} type="button" className={active ? 'active' : ''} aria-pressed={active} disabled={disabled} onClick={() => onChange(item.value)}>
+                        <span className="role-pill-icon"><RoleIcon role={item.value} /></span>
+                        <span className="role-pill-copy">
+                            <strong>{item.label}</strong>
+                        </span>
+                        {active && <i className="role-pill-check" aria-hidden="true">✓</i>}
+                    </button>
+                );
+            })}
+        </div>
+    );
+}
+const getRoleOption = (role) => ROLE_OPTIONS.find((item) => item.value === role) || ROLE_OPTIONS[3];
+const roleLabel = (role, roleType) => (role === 'editor' && roleType ? roleType : getRoleOption(role).label);
+const defaultPageForRole = (role) => (role === 'editor' ? 'marketplace' : 'dashboard');
+const ALLOWED_PAGES_BY_ROLE = {
+    admin: ['dashboard', 'projects', 'review', 'users', 'payments', 'settings'],
+    project_manager: ['dashboard', 'clients', 'projects', 'review', 'editors', 'invoices', 'settings'],
+    editor: ['marketplace', 'projects', 'chat', 'wallet', 'settings'],
+    client: ['dashboard', 'upload', 'projects', 'review', 'chat', 'payments', 'settings']
+};
 const renderPreparedCanvasUrl = (img, crop, targetWidth, invertIfDark) => {
     const sx = Math.round(img.naturalWidth * (crop?.x ?? 0));
     const sy = Math.round(img.naturalHeight * (crop?.y ?? 0));
@@ -328,7 +398,7 @@ function InviteAccept({ token, currentUser, onLogoutForInvite, onComplete, onBac
                             <h2>Already signed in</h2>
                             <p className="field-hint">You are signed in as <strong>{currentUser.email}</strong>. Sign out first to accept this invite for <strong>{invite.email}</strong>.</p>
                             <div className="invite-summary-pill">
-                                <span>Role: <strong>{invite.role === 'admin' ? 'Admin' : invite.roleType}</strong></span>
+                                <span>Role: <strong>{roleLabel(invite.role, invite.roleType)}</strong></span>
                                 <small>{invite.email}</small>
                             </div>
                             <button type="button" className="primary full" onClick={onLogoutForInvite}>Sign out &amp; Accept invite <span>→</span></button>
@@ -336,7 +406,7 @@ function InviteAccept({ token, currentUser, onLogoutForInvite, onComplete, onBac
                         </>
                     ) : (
                         <form onSubmit={submit} className="invite-accept-form">
-                            <h2>Create your {invite.role === 'admin' ? 'Admin' : invite.roleType} account</h2>
+                            <h2>Create your {roleLabel(invite.role, invite.roleType)} account</h2>
                             <div className="invite-summary-pill">
                                 <span>Invited email</span>
                                 <strong>{invite.email}</strong>
@@ -358,27 +428,17 @@ function getInitialLoginPrefill() {
     const hash = window.location.hash || '';
     const qIdx = hash.indexOf('?');
     const params = qIdx >= 0 ? new URLSearchParams(hash.slice(qIdx + 1)) : new URLSearchParams(window.location.search || '');
-    const email = (params.get('email') || '').trim();
-    const rawRole = (params.get('role') || '').toLowerCase();
     return {
-        email,
-        role: rawRole === 'editor' ? 'editor' : 'admin'
+        email: (params.get('email') || '').trim()
     };
 }
 
 function Login({ onLogin }) {
-    const [role, setRole] = useState(() => getInitialLoginPrefill().role);
     const [flow, setFlow] = useState('login');
     const [form, setForm] = useState(() => ({ email: getInitialLoginPrefill().email, otp: '' }));
     const [error, setError] = useState('');
     const [notice, setNotice] = useState('');
     const [busy, setBusy] = useState(false);
-
-    const selectRole = (nextRole) => {
-        setRole(nextRole);
-        setError('');
-        setNotice('');
-    };
 
     const submit = async (event) => {
         event.preventDefault();
@@ -387,13 +447,13 @@ function Login({ onLogin }) {
         setBusy(true);
         try {
             if (flow === 'loginVerify') {
-                const data = await api('/api/auth/login/otp/verify', { method: 'POST', body: JSON.stringify({ email: form.email, otp: form.otp, role }) });
+                const data = await api('/api/auth/login/otp/verify', { method: 'POST', body: JSON.stringify({ email: form.email, otp: form.otp }) });
                 localStorage.setItem('frameflow_token', data.token);
                 localStorage.setItem('frameflow_user', JSON.stringify(data.user));
                 onLogin(data.user);
                 return;
             }
-            const data = await api('/api/auth/login', { method: 'POST', body: JSON.stringify({ email: form.email, role }) });
+            const data = await api('/api/auth/login', { method: 'POST', body: JSON.stringify({ email: form.email }) });
             if (data.otpRequired) {
                 setForm((prev) => ({ ...prev, otp: '' }));
                 setFlow('loginVerify');
@@ -411,7 +471,7 @@ function Login({ onLogin }) {
         setError('');
         setNotice('');
         try {
-            const data = await api('/api/auth/login/otp/resend', { method: 'POST', body: JSON.stringify({ email: form.email, role }) });
+            const data = await api('/api/auth/login/otp/resend', { method: 'POST', body: JSON.stringify({ email: form.email }) });
             setNotice(data.message);
         } catch (err) { setError(err.message); }
     };
@@ -421,39 +481,339 @@ function Login({ onLogin }) {
     const submitLabel = flow === 'loginVerify' ? 'Verify & Sign in' : 'Send login OTP';
 
     return <div className="login-shell">
-        <section className="login-visual"><BrandLogo /><div><p className="eyebrow">PRIVATE CREATOR NETWORK</p><h1>Great edits deserve<br />a great workflow.</h1><p>Claim, create, review and get paid — all in one focused workspace.</p></div></section>
+        <section className="login-visual">
+            <BrandLogo />
+            <div>
+                <p className="eyebrow">PRIVATE CREATOR NETWORK</p>
+                <h1>Great edits deserve<br />a great workflow.</h1>
+                <p>Claim, create, review and get paid — all in one focused workspace.</p>
+            </div>
+        </section>
         <section className="login-panel">
-            <form className="login-card" onSubmit={submit}>
+            <form className="login-card login-card-elevated" onSubmit={submit}>
                 <div className="mobile-brand"><BrandLogo compact /></div>
-                <p className="eyebrow">{eyebrow}</p>
-                <h2>{heading}</h2>
-                {flow === 'login' && <div className="role-selector" aria-label="Account type">
-                    <button type="button" className={role === 'admin' ? 'active' : ''} onClick={() => selectRole('admin')}><span>♙</span> Admin</button>
-                    <button type="button" className={role === 'editor' ? 'active' : ''} onClick={() => selectRole('editor')}><span>▶</span> Editor</button>
-                </div>}
+                <div className="login-card-header">
+                    <span className="login-eyebrow-pill">{eyebrow}</span>
+                    <h2>{heading}</h2>
+                    {flow === 'login' && <p className="login-subcopy">Enter your registered email to sign in to your assigned workspace.</p>}
+                </div>
                 {error && <div className="alert">{error}</div>}
                 {notice && <div className="login-notice" role="status">{notice}</div>}
                 {flow === 'login' && (
-                    <label>Email address<input type="email" autoComplete="email" value={form.email} onChange={(e) => setForm({ ...form, email: e.target.value })} required /><span className="field-hint">No password needed — we will send a 6-digit OTP to your email.</span></label>
+                    <label>Email address<input type="email" autoComplete="email" autoFocus placeholder="you@company.com" value={form.email} onChange={(e) => setForm({ ...form, email: e.target.value })} required /><span className="field-hint">No password needed — we will send a 6-digit verification code.</span></label>
                 )}
-                {flow === 'loginVerify' && <label>6-digit code<input inputMode="numeric" autoComplete="one-time-code" autoFocus pattern="[0-9]{6}" maxLength={6} value={form.otp} onChange={(e) => setForm({ ...form, otp: e.target.value.replace(/\D/g, '').slice(0, 6) })} required /></label>}
-                <button className="primary full" type="submit" disabled={busy}>{busy ? 'Please wait…' : submitLabel} <span>→</span></button>
+                {flow === 'loginVerify' && <label>6-digit verification code<input inputMode="numeric" autoComplete="one-time-code" autoFocus placeholder="••••••" pattern="[0-9]{6}" maxLength={6} value={form.otp} onChange={(e) => setForm({ ...form, otp: e.target.value.replace(/\D/g, '').slice(0, 6) })} required /></label>}
+                <button className="primary full login-submit-btn" type="submit" disabled={busy}>{busy ? 'Please wait…' : submitLabel} <span>→</span></button>
                 {flow === 'loginVerify' && <button className="login-text-button" type="button" onClick={resendLoginCode}>Resend login OTP</button>}
-                {flow === 'login' && <p className="login-hint">Accounts are created by your workspace Admin.</p>}
+                {flow === 'login' && <p className="login-hint">Passwordless Email OTP · Your workspace role is assigned by your Admin</p>}
                 {flow === 'loginVerify' && <p className="login-hint">OTP sent to {form.email}. <button className="login-text-button" type="button" onClick={() => { setFlow('login'); setError(''); setNotice(''); }}>Back to sign in</button></p>}
             </form>
         </section>
     </div>;
 }
 
-function Shell({ user, onLogout, page, onNavigate, dark, onToggleTheme, children }) {
+function DeadlineDateTimePicker({ value, onChange, required = false, placeholder = 'Select deadline date & time' }) {
+    const parseValue = (val) => {
+        if (val && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/.test(String(val))) {
+            const [datePart, timePart] = String(val).split('T');
+            const [y, m, d] = datePart.split('-').map(Number);
+            const [hh, mm] = timePart.split(':').map(Number);
+            const period = hh >= 12 ? 'PM' : 'AM';
+            const hour12 = hh % 12 === 0 ? 12 : hh % 12;
+            return { year: y, month: m - 1, day: d, hour12, minute: mm, period };
+        }
+        const now = new Date(Date.now() + 3 * 3600 * 1000);
+        const hh = now.getHours();
+        return {
+            year: now.getFullYear(),
+            month: now.getMonth(),
+            day: now.getDate(),
+            hour12: hh % 12 === 0 ? 12 : hh % 12,
+            minute: Math.floor(now.getMinutes() / 5) * 5,
+            period: hh >= 12 ? 'PM' : 'AM'
+        };
+    };
+
+    const [open, setOpen] = useState(false);
+    const initial = parseValue(value);
+    const [viewYear, setViewYear] = useState(initial.year);
+    const [viewMonth, setViewMonth] = useState(initial.month);
+    const [selDay, setSelDay] = useState(initial.day);
+    const [selYear, setSelYear] = useState(initial.year);
+    const [selMonth, setSelMonth] = useState(initial.month);
+    const [hour12, setHour12] = useState(initial.hour12);
+    const [minute, setMinute] = useState(initial.minute);
+    const [period, setPeriod] = useState(initial.period);
+
+    const openPicker = () => {
+        const parsed = parseValue(value);
+        setViewYear(parsed.year);
+        setViewMonth(parsed.month);
+        setSelYear(parsed.year);
+        setSelMonth(parsed.month);
+        setSelDay(parsed.day);
+        setHour12(parsed.hour12);
+        setMinute(parsed.minute);
+        setPeriod(parsed.period);
+        setOpen(true);
+    };
+
+    const commitValue = (y, m, d, h12, min, per) => {
+        let h24 = h12 % 12;
+        if (per === 'PM') h24 += 12;
+        const pad = (n) => String(n).padStart(2, '0');
+        onChange(`${y}-${pad(m + 1)}-${pad(d)}T${pad(h24)}:${pad(min)}`);
+    };
+
+    const applyPreset = (daysOffset, targetHour24, targetMin = 0) => {
+        const dt = new Date();
+        if (daysOffset === 0 && targetHour24 === null) {
+            dt.setHours(dt.getHours() + 3, 0, 0, 0);
+        } else {
+            dt.setDate(dt.getDate() + daysOffset);
+            dt.setHours(targetHour24, targetMin, 0, 0);
+        }
+        const y = dt.getFullYear();
+        const m = dt.getMonth();
+        const d = dt.getDate();
+        const hh = dt.getHours();
+        const mm = dt.getMinutes();
+        const per = hh >= 12 ? 'PM' : 'AM';
+        const h12 = hh % 12 === 0 ? 12 : hh % 12;
+        setViewYear(y);
+        setViewMonth(m);
+        setSelYear(y);
+        setSelMonth(m);
+        setSelDay(d);
+        setHour12(h12);
+        setMinute(mm);
+        setPeriod(per);
+        commitValue(y, m, d, h12, mm, per);
+    };
+
+    const formattedPreview = (() => {
+        if (!value) return '';
+        const dt = new Date(value);
+        if (Number.isNaN(dt.getTime())) return value;
+        return dt.toLocaleString('en-IN', {
+            day: 'numeric',
+            month: 'short',
+            year: 'numeric',
+            hour: '2-digit',
+            minute: '2-digit',
+            hour12: true
+        });
+    })();
+
+    const daysInMonth = new Date(viewYear, viewMonth + 1, 0).getDate();
+    const firstWeekday = new Date(viewYear, viewMonth, 1).getDay();
+    const prevMonthDays = new Date(viewYear, viewMonth, 0).getDate();
+    const calendarCells = [];
+    for (let i = firstWeekday - 1; i >= 0; i -= 1) {
+        calendarCells.push({ day: prevMonthDays - i, inMonth: false });
+    }
+    for (let d = 1; d <= daysInMonth; d += 1) {
+        calendarCells.push({ day: d, inMonth: true });
+    }
+    while (calendarCells.length % 7 !== 0) {
+        calendarCells.push({ day: calendarCells.length - (firstWeekday + daysInMonth) + 1, inMonth: false });
+    }
+
+    const today = new Date();
+    const monthTitle = new Date(viewYear, viewMonth, 1).toLocaleString('en-US', { month: 'long', year: 'numeric' });
+    const goMonth = (delta) => {
+        const dt = new Date(viewYear, viewMonth + delta, 1);
+        setViewYear(dt.getFullYear());
+        setViewMonth(dt.getMonth());
+    };
+
+    const draftFormatted = `${String(selDay).padStart(2, '0')} ${new Date(selYear, selMonth, 1).toLocaleString('en-US', { month: 'short' })} ${selYear}, ${String(hour12).padStart(2, '0')}:${String(minute).padStart(2, '0')} ${period}`;
+
+    return (
+        <div className="deadline-picker-wrap">
+            {required && (
+                <input
+                    type="text"
+                    required
+                    value={value || ''}
+                    onChange={() => {}}
+                    tabIndex={-1}
+                    aria-hidden="true"
+                    className="deadline-native-anchor"
+                />
+            )}
+            <button type="button" className={`deadline-trigger-btn ${value ? 'has-value' : ''}`} onClick={openPicker}>
+                <span className="deadline-trigger-icon" aria-hidden="true">📅</span>
+                <span className="deadline-trigger-text">{formattedPreview || placeholder}</span>
+                <span className="deadline-trigger-caret" aria-hidden="true">▾</span>
+            </button>
+            {open && (
+                <div className="payout-overlay deadline-overlay" onMouseDown={(e) => { if (e.target === e.currentTarget) setOpen(false); }}>
+                    <section className="payout-dialog deadline-dialog" role="dialog" aria-modal="true" aria-label="Select deadline date and time">
+                        <div className="payout-dialog-heading">
+                            <div>
+                                <p className="eyebrow">DEADLINE SCHEDULER</p>
+                                <h2>Pick date &amp; time</h2>
+                            </div>
+                            <button type="button" className="payout-close" aria-label="Close date picker" onClick={() => setOpen(false)}>×</button>
+                        </div>
+
+                        <div className="deadline-presets">
+                            <button type="button" className="secondary compact" onClick={() => applyPreset(0, null)}>⚡ +3 Hours</button>
+                            <button type="button" className="secondary compact" onClick={() => applyPreset(0, 18, 0)}>Today 6 PM</button>
+                            <button type="button" className="secondary compact" onClick={() => applyPreset(1, 18, 0)}>Tomorrow 6 PM</button>
+                            <button type="button" className="secondary compact" onClick={() => applyPreset(2, 18, 0)}>+2 Days</button>
+                        </div>
+
+                        <div className="deadline-body">
+                            <div className="deadline-calendar">
+                                <div className="deadline-cal-head">
+                                    <strong>{monthTitle}</strong>
+                                    <div className="deadline-cal-nav">
+                                        <button type="button" aria-label="Previous month" onClick={() => goMonth(-1)}>‹</button>
+                                        <button type="button" aria-label="Next month" onClick={() => goMonth(1)}>›</button>
+                                    </div>
+                                </div>
+                                <div className="deadline-weekdays">
+                                    {['Su', 'Mo', 'Tu', 'We', 'Th', 'Fr', 'Sa'].map((w) => <span key={w}>{w}</span>)}
+                                </div>
+                                <div className="deadline-days-grid">
+                                    {calendarCells.map((cell, idx) => {
+                                        const isSelected = cell.inMonth && cell.day === selDay && viewMonth === selMonth && viewYear === selYear;
+                                        const isToday = cell.inMonth && cell.day === today.getDate() && viewMonth === today.getMonth() && viewYear === today.getFullYear();
+                                        return (
+                                            <button
+                                                key={idx}
+                                                type="button"
+                                                disabled={!cell.inMonth}
+                                                className={`deadline-day-btn ${cell.inMonth ? '' : 'is-muted'} ${isSelected ? 'active' : ''} ${isToday ? 'is-today' : ''}`}
+                                                onClick={() => {
+                                                    setSelYear(viewYear);
+                                                    setSelMonth(viewMonth);
+                                                    setSelDay(cell.day);
+                                                    commitValue(viewYear, viewMonth, cell.day, hour12, minute, period);
+                                                }}
+                                            >
+                                                {cell.day}
+                                            </button>
+                                        );
+                                    })}
+                                </div>
+                            </div>
+
+                            <div className="deadline-time-panel">
+                                <div className="deadline-ampm-row" role="group" aria-label="AM or PM">
+                                    {['AM', 'PM'].map((p) => (
+                                        <button
+                                            key={p}
+                                            type="button"
+                                            className={period === p ? 'active' : ''}
+                                            onClick={() => {
+                                                setPeriod(p);
+                                                commitValue(selYear, selMonth, selDay, hour12, minute, p);
+                                            }}
+                                        >{p}</button>
+                                    ))}
+                                </div>
+
+                                <span className="deadline-time-label">Hour</span>
+                                <div className="deadline-hours-grid">
+                                    {[12, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11].map((h) => (
+                                        <button
+                                            key={h}
+                                            type="button"
+                                            className={hour12 === h ? 'active' : ''}
+                                            onClick={() => {
+                                                setHour12(h);
+                                                commitValue(selYear, selMonth, selDay, h, minute, period);
+                                            }}
+                                        >{String(h).padStart(2, '0')}</button>
+                                    ))}
+                                </div>
+
+                                <span className="deadline-time-label">Minute</span>
+                                <div className="deadline-minutes-row">
+                                    {[0, 15, 30, 45].map((m) => (
+                                        <button
+                                            key={m}
+                                            type="button"
+                                            className={minute === m ? 'active' : ''}
+                                            onClick={() => {
+                                                setMinute(m);
+                                                commitValue(selYear, selMonth, selDay, hour12, m, period);
+                                            }}
+                                        >:{String(m).padStart(2, '0')}</button>
+                                    ))}
+                                    <input
+                                        type="number"
+                                        min="0"
+                                        max="59"
+                                        aria-label="Custom minute"
+                                        className="deadline-min-input"
+                                        value={String(minute).padStart(2, '0')}
+                                        onChange={(e) => {
+                                            const val = Math.max(0, Math.min(59, Number(e.target.value || 0)));
+                                            setMinute(val);
+                                            commitValue(selYear, selMonth, selDay, hour12, val, period);
+                                        }}
+                                    />
+                                </div>
+                            </div>
+                        </div>
+
+                        <div className="deadline-footer">
+                            <span className="deadline-live-preview">◷ {draftFormatted}</span>
+                            <div className="deadline-footer-actions">
+                                {!required && value && (
+                                    <button type="button" className="secondary compact" onClick={() => { onChange(''); setOpen(false); }}>Clear</button>
+                                )}
+                                <button
+                                    type="button"
+                                    className="primary compact"
+                                    onClick={() => {
+                                        commitValue(selYear, selMonth, selDay, hour12, minute, period);
+                                        setOpen(false);
+                                    }}
+                                >Done ✓</button>
+                            </div>
+                        </div>
+                    </section>
+                </div>
+            )}
+        </div>
+    );
+}
+
+function Shell({ user, onLogout, page, onNavigate, dark, onToggleTheme, onSwitchRole, switchingRole, children }) {
     const items = user.role === 'admin'
-        ? [['dashboard', '◫', 'Dashboard', 'Home'], ['projects', '▣', 'Projects', 'Projects'], ['review', '✓', 'Review queue', 'Review'], ['editors', '♙', 'Editors', 'Editors'], ['create-user', '+', 'Create user', 'Create'], ['payments', '₹', 'Payments', 'Payouts'], ['settings', '⚙', 'Admin details', 'Admins']]
-        : user.role === 'editor'
-            ? [['marketplace', '◫', 'Marketplace', 'Market'], ['projects', '▣', 'My projects', 'Projects'], ['wallet', '◉', 'Wallet', 'Wallet'], ['settings', '⚙', 'My details', 'Details']]
-            : [['dashboard', '◫', 'Dashboard', 'Home'], ['projects', '▣', 'Projects', 'Projects'], ['review', '✓', 'Approvals', 'Approvals']];
+        ? [['dashboard', '◫', 'Dashboard', 'Home'], ['projects', '▣', 'Projects', 'Projects'], ['review', '✓', 'Review queue', 'Reviews'], ['users', '♙', 'Users', 'Users'], ['payments', '₹', 'Payments', 'Payments'], ['settings', '⚙', 'Admin details', 'Admins']]
+        : user.role === 'project_manager'
+            ? [['dashboard', '◫', 'Dashboard', 'Home'], ['clients', '◈', 'Clients', 'Clients'], ['projects', '▣', 'Projects', 'Projects'], ['review', '✓', 'Review queue', 'Review'], ['editors', '♙', 'Editors', 'Editors'], ['invoices', '🧾', 'Invoices', 'Invoices'], ['settings', '⚙', 'My details', 'Details']]
+            : user.role === 'editor'
+                ? [['marketplace', '◫', 'Marketplace', 'Market'], ['projects', '▣', 'My projects', 'Projects'], ['chat', '💬', 'Messages', 'Chat'], ['wallet', '◉', 'Wallet', 'Wallet'], ['settings', '⚙', 'My details', 'Details']]
+                : [['dashboard', '◫', 'Dashboard', 'Home'], ['upload', '⬆', 'Upload video', 'Upload'], ['projects', '▣', 'My projects', 'Projects'], ['review', '✓', 'Review queue', 'Reviews'], ['chat', '💬', 'Messages', 'Chat'], ['payments', '₹', 'Payments', 'Payments'], ['settings', '⚙', 'My details', 'Details']];
+    const roleShort = getRoleOption(user.role).shortLabel;
+    const allowedRoles = Array.isArray(user.allowedRoles) && user.allowedRoles.length > 1 ? user.allowedRoles : [];
     return <div className="app-shell">
         <aside className="sidebar"><div className="brand"><BrandLogo compact /></div>
+            {allowedRoles.length > 1 && onSwitchRole && (
+                <div className="workspace-switcher" aria-label="Switch workspace">
+                    <small>WORKSPACE LOGIN</small>
+                    <div className="workspace-switcher-grid">
+                        {allowedRoles.map((r) => (
+                            <button
+                                key={r}
+                                type="button"
+                                className={user.role === r ? 'active' : ''}
+                                disabled={switchingRole || user.role === r}
+                                onClick={() => onSwitchRole(r)}
+                            >
+                                {getRoleOption(r).shortLabel}
+                            </button>
+                        ))}
+                    </div>
+                </div>
+            )}
             <nav>{items.map(([key, icon, label, shortLabel]) => (
                 <button key={key} className={page === key ? 'active' : ''} onClick={() => onNavigate(key)}>
                     <span className="nav-icon">{icon}</span>
@@ -461,13 +821,13 @@ function Shell({ user, onLogout, page, onNavigate, dark, onToggleTheme, children
                     <em className="nav-label-short">{shortLabel}</em>
                 </button>
             ))}</nav>
-            <div className="sidebar-bottom"><button className="theme-button" onClick={onToggleTheme}>{dark ? '☀' : '◐'} <span>{dark ? 'Light mode' : 'Dark mode'}</span></button><div className="profile"><div className="avatar">{user.name?.charAt(0)}</div><div><strong>{user.name}</strong><small>{user.role}</small></div><button onClick={onLogout}>↪</button></div></div>
+            <div className="sidebar-bottom"><button className="theme-button" onClick={onToggleTheme}>{dark ? '☀' : '◐'} <span>{dark ? 'Light mode' : 'Dark mode'}</span></button><div className="profile"><div className="avatar">{user.name?.charAt(0)}</div><div><strong>{user.name}</strong><small>{roleShort}</small></div><button onClick={onLogout}>↪</button></div></div>
         </aside><main className="main">
             <div className="mobile-topbar">
                 <div className="mobile-topbar-brand">
                     <BrandLogo compact />
                     <div>
-                        <small>{user.name} · {user.role}</small>
+                        <small>{user.name} · {roleShort}</small>
                     </div>
                 </div>
                 <div className="mobile-topbar-actions">
@@ -475,6 +835,21 @@ function Shell({ user, onLogout, page, onNavigate, dark, onToggleTheme, children
                     <button type="button" className="mobile-icon-btn" aria-label="Sign out" onClick={onLogout}>↪</button>
                 </div>
             </div>
+            {allowedRoles.length > 1 && onSwitchRole && (
+                <div className="mobile-workspace-switcher" aria-label="Switch workspace">
+                    {allowedRoles.map((r) => (
+                        <button
+                            key={r}
+                            type="button"
+                            className={user.role === r ? 'active' : ''}
+                            disabled={switchingRole || user.role === r}
+                            onClick={() => onSwitchRole(r)}
+                        >
+                            {getRoleOption(r).shortLabel}
+                        </button>
+                    ))}
+                </div>
+            )}
             {children}
         </main>
     </div>;
@@ -484,7 +859,267 @@ function Header({ title, subtitle, action }) {
     return <header className="topbar"><div><p className="eyebrow">BEFHUE. WORKSPACE</p><h1>{title}</h1>{subtitle && <p>{subtitle}</p>}</div>{action}</header>;
 }
 
-function ProjectChatModal({ project, currentUser, onClose }) {
+const formatMonthLabel = (ym) => {
+    if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(String(ym || ''))) return ym || '';
+    const [y, m] = ym.split('-').map(Number);
+    return new Date(Date.UTC(y, m - 1, 1)).toLocaleString('en-IN', { month: 'long', year: 'numeric', timeZone: 'UTC' });
+};
+
+function MonthlyDashboardPanel({ role }) {
+    const [selectedMonth, setSelectedMonth] = useState('');
+    const [report, setReport] = useState(null);
+    const [loading, setLoading] = useState(true);
+    const [error, setError] = useState('');
+
+    useEffect(() => {
+        if (!['admin', 'project_manager', 'client'].includes(role)) return undefined;
+        let cancelled = false;
+        const fetchReport = async (silent = false) => {
+            if (!silent) setLoading(true);
+            try {
+                const query = selectedMonth ? `?month=${encodeURIComponent(selectedMonth)}` : '';
+                const data = await api(`/api/dashboard/monthly${query}`);
+                if (cancelled) return;
+                setReport(data);
+                if (!selectedMonth && data?.month) setSelectedMonth(data.month);
+                setError('');
+            } catch (e) {
+                if (!cancelled && !silent) setError(e.message);
+            } finally {
+                if (!cancelled && !silent) setLoading(false);
+            }
+        };
+        fetchReport(false);
+        const timer = window.setInterval(() => fetchReport(true), 8000);
+        return () => {
+            cancelled = true;
+            window.clearInterval(timer);
+        };
+    }, [role, selectedMonth]);
+
+    if (!['admin', 'project_manager', 'client'].includes(role)) return null;
+
+    const monthsList = [...new Set([
+        ...(report?.availableMonths || []),
+        ...(selectedMonth ? [selectedMonth] : [])
+    ])].sort((a, b) => b.localeCompare(a));
+
+    const summary = report?.summary || {};
+    const statuses = report?.statuses || {};
+    const monthProjects = report?.projects || [];
+
+    return (
+        <section className="monthly-report-panel">
+            <div className="monthly-report-head">
+                <div>
+                    <p className="eyebrow">MONTH-WISE STATISTICS &amp; REVIEW</p>
+                    <div className="monthly-title-row">
+                        <h2>{report?.monthLabel || formatMonthLabel(selectedMonth) || 'Monthly report'}</h2>
+                        {report && (
+                            <span className={`monthly-badge ${report.isCurrentMonth ? 'is-live' : 'is-archived'}`}>
+                                {report.isCurrentMonth ? '● Current month · Resets to 0 on 1st' : '✓ Stored monthly report'}
+                            </span>
+                        )}
+                    </div>
+                </div>
+                <div className="monthly-picker-controls">
+                    <label>
+                        <span>Select month</span>
+                        <select
+                            className="manager-assign-select monthly-select"
+                            value={selectedMonth}
+                            onChange={(e) => setSelectedMonth(e.target.value)}
+                        >
+                            {monthsList.map((m) => (
+                                <option key={m} value={m}>
+                                    {formatMonthLabel(m)}{m === report?.currentMonth ? ' (Current)' : ''}
+                                </option>
+                            ))}
+                        </select>
+                    </label>
+                    <label>
+                        <span>Jump to month</span>
+                        <input
+                            type="month"
+                            className="monthly-month-input"
+                            max={report?.currentMonth || undefined}
+                            value={selectedMonth}
+                            onChange={(e) => { if (e.target.value) setSelectedMonth(e.target.value); }}
+                        />
+                    </label>
+                </div>
+            </div>
+
+            {error && <div className="alert">{error}</div>}
+            {loading && !report ? (
+                <div className="empty">Loading month-wise report…</div>
+            ) : (
+                <>
+                    <div className="stats monthly-kpi-grid">
+                        <div className="stat monthly-kpi">
+                            <small>Given by Client</small>
+                            <strong>{summary.givenByClient ?? 0}</strong>
+                            <span>videos this month</span>
+                        </div>
+                        <div className="stat monthly-kpi">
+                            <small>Done by Editor</small>
+                            <strong>{summary.doneByEditor ?? 0}</strong>
+                            <span>submitted / completed</span>
+                        </div>
+                        <div className="stat monthly-kpi">
+                            <small>Assigned by Manager</small>
+                            <strong>{summary.assignedByManager ?? 0}</strong>
+                            <span>managed projects</span>
+                        </div>
+                        {role === 'admin' && (
+                            <div className="stat monthly-kpi">
+                                <small>Client Payments</small>
+                                <strong>{money(summary.clientPaymentsTotal || 0)}</strong>
+                                <span>{summary.clientPaymentsCount || 0} paid in month</span>
+                            </div>
+                        )}
+                        <div className="stat monthly-kpi">
+                            <small>Month Value</small>
+                            <strong>{money(summary.totalAmount || 0)}</strong>
+                            <span>{summary.totalProjects || 0} total project(s)</span>
+                        </div>
+                    </div>
+
+                    <div className="stats monthly-status-strip">
+                        {Object.entries(statuses).map(([name, count]) => (
+                            <div className="stat" key={name}>
+                                <small>{statusLabel(name)}</small>
+                                <strong>{count}</strong>
+                                <span>videos</span>
+                            </div>
+                        ))}
+                    </div>
+
+                    <div className="table-card monthly-table-card">
+                        <div className="monthly-table-head">
+                            <strong>Month-wise video report ({monthProjects.length})</strong>
+                            <small>{report?.monthLabel}</small>
+                        </div>
+                        <table>
+                            <thead>
+                                <tr>
+                                    <th>Project</th>
+                                    <th>Client (Given by)</th>
+                                    <th>Manager</th>
+                                    <th>Editor (Done by)</th>
+                                    <th>Amount</th>
+                                    <th>Status</th>
+                                    <th>Date</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                {monthProjects.length === 0 ? (
+                                    <tr>
+                                        <td colSpan="7" className="table-empty-cell">
+                                            No videos recorded in {report?.monthLabel || 'this month'} yet. Current month stats reset cleanly to 0 on the 1st of every month.
+                                        </td>
+                                    </tr>
+                                ) : monthProjects.map((item, idx) => (
+                                    <tr key={item.projectId || idx}>
+                                        <td><strong>{item.name}</strong></td>
+                                        <td>{item.clientName}</td>
+                                        <td>{item.managerName || 'Unassigned'}</td>
+                                        <td>{item.editorName || 'Not assigned'}</td>
+                                        <td>{money(item.amount)}</td>
+                                        <td><span className={`status ${statusClass(item.status)}`}>{statusLabel(item.status)}</span></td>
+                                        <td>{new Date(item.createdAt).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' })}</td>
+                                    </tr>
+                                ))}
+                            </tbody>
+                        </table>
+                    </div>
+                </>
+            )}
+        </section>
+    );
+}
+
+function MyDetailsSection({ user, onUserUpdate, title = 'My details', subtitle = 'Manage your name, email, and WhatsApp number.', showRoleType = false }) {
+    const [profile, setProfile] = useState({ name: user?.name || '', email: user?.email || '', phone: user?.phone || '', roleType: user?.roleType || 'Editor' });
+    const [profileStatus, setProfileStatus] = useState('');
+    const loadedRef = useRef(false);
+
+    useEffect(() => {
+        if (loadedRef.current) return;
+        api('/api/me').then((me) => {
+            if (!me || loadedRef.current) return;
+            loadedRef.current = true;
+            setProfile({ name: me.name || '', email: me.email || '', phone: me.phone || '', roleType: me.roleType || 'Editor' });
+        }).catch(() => undefined);
+    }, []);
+
+    const saveProfile = async (event) => {
+        event.preventDefault();
+        setProfileStatus('Saving…');
+        try {
+            const payload = showRoleType ? profile : { name: profile.name, email: profile.email, phone: profile.phone };
+            const updated = await api('/api/me', { method: 'PATCH', body: JSON.stringify(payload) });
+            const nextUser = { id: updated._id, name: updated.name, email: updated.email, phone: updated.phone || '', role: updated.role, roleType: updated.roleType || 'Editor', allowedRoles: updated.allowedRoles || user?.allowedRoles || [updated.role] };
+            localStorage.setItem('frameflow_user', JSON.stringify(nextUser));
+            if (onUserUpdate) onUserUpdate(nextUser);
+            setProfile({ name: updated.name || '', email: updated.email || '', phone: updated.phone || '', roleType: updated.roleType || 'Editor' });
+            setProfileStatus('Your details saved successfully.');
+        } catch (e) { setProfileStatus(e.message); }
+    };
+
+    return <>
+        <Header title={title} subtitle={subtitle} />
+        <div className="settings-grid">
+            <form className="settings-card" onSubmit={saveProfile}>
+                <div className="settings-heading">
+                    <div className="avatar large">{profile.name?.charAt(0)?.toUpperCase() || 'U'}</div>
+                    <div><p className="eyebrow">USER INFORMATION</p><h2>Contact &amp; profile</h2></div>
+                </div>
+                <label>Full name<input required value={profile.name} onChange={(e) => setProfile({ ...profile, name: e.target.value })} /></label>
+                <label>Email address<input required type="email" value={profile.email} onChange={(e) => setProfile({ ...profile, email: e.target.value })} /></label>
+                <label>WhatsApp / Phone number<input required type="tel" value={profile.phone} onChange={(e) => setProfile({ ...profile, phone: e.target.value })} placeholder="919876543210" /></label>
+                {showRoleType && (
+                    <div className="role-type-field">
+                        <span>Role type</span>
+                        <div className="role-type-cards" role="radiogroup" aria-label="Role type">
+                            {[
+                                ['Editor', '✂', 'Video editing & cuts'],
+                                ['Designer', '✦', 'Motion & graphics']
+                            ].map(([val, icon, desc]) => (
+                                <button
+                                    key={val}
+                                    type="button"
+                                    role="radio"
+                                    aria-checked={profile.roleType === val}
+                                    className={`role-type-card ${profile.roleType === val ? 'active' : ''}`}
+                                    onClick={() => setProfile({ ...profile, roleType: val })}
+                                >
+                                    <span className="role-type-icon">{icon}</span>
+                                    <div>
+                                        <strong>{val}</strong>
+                                        <small>{desc}</small>
+                                    </div>
+                                    <i className="role-type-check">{profile.roleType === val ? '✓' : ''}</i>
+                                </button>
+                            ))}
+                        </div>
+                    </div>
+                )}
+                {profileStatus && <div className="settings-status">{profileStatus}</div>}
+                <div className="settings-actions"><button className="primary" type="submit">Save my details</button></div>
+            </form>
+            <aside className="notification-card">
+                <p className="eyebrow">ACCOUNT STATUS</p>
+                <h2>Notification channels</h2>
+                <div className="channel-row"><span>✉</span><div><strong>Email</strong><small>{profile.email || 'Not set'}</small></div></div>
+                <div className="channel-row"><span>◉</span><div><strong>WhatsApp</strong><small>{profile.phone || 'Not set'}</small></div></div>
+                <div className="channel-row"><span>{getRoleOption(user?.role).icon}</span><div><strong>Role</strong><small>{showRoleType ? (profile.roleType || 'Editor') : getRoleOption(user?.role).label}</small></div></div>
+            </aside>
+        </div>
+    </>;
+}
+
+function ProjectChatModal({ project, currentUser, onClose, reworkMode = false, onReworkSent }) {
     const [messages, setMessages] = useState([]);
     const [loading, setLoading] = useState(true);
     const [text, setText] = useState('');
@@ -500,9 +1135,9 @@ function ProjectChatModal({ project, currentUser, onClose }) {
     const chunksRef = useRef([]);
     const listEndRef = useRef(null);
 
-    const partnerName = currentUser?.role === 'admin'
+    const partnerName = ['admin', 'project_manager', 'client'].includes(currentUser?.role)
         ? (project.assignedEditor?.name || 'Assigned Editor')
-        : 'Admin';
+        : (project.createdBy?.name || project.clientName || 'Client');
 
     const stopTracks = () => {
         if (timerRef.current) {
@@ -620,8 +1255,14 @@ function ProjectChatModal({ project, currentUser, onClose }) {
                 const ext = audioBlob.type.includes('mp4') ? 'm4a' : audioBlob.type.includes('ogg') ? 'ogg' : 'webm';
                 body.append('voiceNote', audioBlob, `chat-voice.${ext}`);
             }
-            const created = await api(`/api/projects/${project._id}/messages`, { method: 'POST', body });
-            setMessages((prev) => [...prev, created]);
+            if (reworkMode) {
+                const res = await api(`/api/projects/${project._id}/client-rework`, { method: 'POST', body });
+                if (res?.message) setMessages((prev) => [...prev, res.message]);
+                if (onReworkSent) onReworkSent(res);
+            } else {
+                const created = await api(`/api/projects/${project._id}/messages`, { method: 'POST', body });
+                setMessages((prev) => [...prev, created]);
+            }
             setText('');
             clearVoice();
         } catch (err) {
@@ -636,9 +1277,9 @@ function ProjectChatModal({ project, currentUser, onClose }) {
             <section className="payout-dialog chat-dialog" role="dialog" aria-modal="true" aria-labelledby="chat-title">
                 <div className="payout-dialog-heading">
                     <div>
-                        <p className="eyebrow">PRIVATE PROJECT CHAT</p>
+                        <p className="eyebrow">{reworkMode ? 'REWORK CHAT · CLIENT TO EDITOR' : 'PRIVATE PROJECT CHAT'}</p>
                         <h2 id="chat-title">{project.name}</h2>
-                        <small>Private conversation with {partnerName}</small>
+                        <small>{reworkMode ? `Send text or voice rework changes directly to ${partnerName}` : `Private conversation with ${partnerName}`}</small>
                     </div>
                     <button type="button" className="payout-close" aria-label="Close chat" disabled={sending} onClick={onClose}>×</button>
                 </div>
@@ -647,7 +1288,7 @@ function ProjectChatModal({ project, currentUser, onClose }) {
                     {loading ? (
                         <div className="chat-empty">Loading messages…</div>
                     ) : messages.length === 0 ? (
-                        <div className="chat-empty">Private chat with {partnerName}. Send a message or voice note to coordinate this edit.</div>
+                        <div className="chat-empty">{reworkMode ? `Explain your rework edits in text or record a voice note for ${partnerName}.` : `Private chat with ${partnerName}. Send a message or voice note to coordinate this edit.`}</div>
                     ) : (
                         messages.map((msg) => {
                             const isMine = String(msg.sender?._id || msg.sender) === String(currentUser?.id || currentUser?._id);
@@ -681,19 +1322,289 @@ function ProjectChatModal({ project, currentUser, onClose }) {
                     <div className="chat-input-row">
                         <button type="button" className="secondary chat-mic-btn" title="Record voice note" disabled={sending || recording} onClick={startRecording}>🎙</button>
                         <input
-                            placeholder={`Message ${partnerName}…`}
+                            placeholder={reworkMode ? `Write or record rework changes for ${partnerName}…` : `Message ${partnerName}…`}
                             value={text}
                             disabled={sending || recording}
                             onChange={(e) => setText(e.target.value)}
                         />
                         <button type="submit" className="primary" disabled={sending || recording || (!text.trim() && !audioBlob)}>
-                            {sending ? 'Sending…' : 'Send →'}
+                            {sending ? 'Sending…' : reworkMode ? 'Send rework →' : 'Send →'}
                         </button>
                     </div>
                 </form>
             </section>
         </div>
     );
+}
+
+function PersonalChatSection({ user, initialPeerId = '' }) {
+    const [peers, setPeers] = useState([]);
+    const [selectedPeerId, setSelectedPeerId] = useState(initialPeerId || '');
+    const [messages, setMessages] = useState([]);
+    const [loadingPeers, setLoadingPeers] = useState(true);
+    const [loadingMsgs, setLoadingMsgs] = useState(false);
+    const [text, setText] = useState('');
+    const [sending, setSending] = useState(false);
+    const [chatError, setChatError] = useState('');
+    const [recording, setRecording] = useState(false);
+    const [recordSeconds, setRecordSeconds] = useState(0);
+    const [audioBlob, setAudioBlob] = useState(null);
+    const [audioUrl, setAudioUrl] = useState('');
+    const recorderRef = useRef(null);
+    const streamRef = useRef(null);
+    const timerRef = useRef(null);
+    const chunksRef = useRef([]);
+    const listEndRef = useRef(null);
+
+    useEffect(() => {
+        if (initialPeerId) setSelectedPeerId(initialPeerId);
+    }, [initialPeerId]);
+
+    const stopTracks = () => {
+        if (timerRef.current) {
+            window.clearInterval(timerRef.current);
+            timerRef.current = null;
+        }
+        if (streamRef.current) {
+            streamRef.current.getTracks().forEach((track) => track.stop());
+            streamRef.current = null;
+        }
+    };
+
+    const clearVoice = () => {
+        if (audioUrl) URL.revokeObjectURL(audioUrl);
+        setAudioUrl('');
+        setAudioBlob(null);
+        setRecordSeconds(0);
+    };
+
+    useEffect(() => () => {
+        if (recorderRef.current && recorderRef.current.state !== 'inactive') {
+            recorderRef.current.onstop = null;
+            recorderRef.current.stop();
+        }
+        stopTracks();
+    }, []);
+
+    useEffect(() => () => {
+        if (audioUrl) URL.revokeObjectURL(audioUrl);
+    }, [audioUrl]);
+
+    useEffect(() => {
+        let cancelled = false;
+        const loadPeers = async (silent = false) => {
+            if (!silent) setLoadingPeers(true);
+            try {
+                const list = await api('/api/chat/peers');
+                if (cancelled) return;
+                setPeers(list);
+                setSelectedPeerId((prev) => prev || list[0]?._id || '');
+            } catch (e) {
+                if (!cancelled && !silent) setChatError(e.message);
+            } finally {
+                if (!cancelled && !silent) setLoadingPeers(false);
+            }
+        };
+        loadPeers(false);
+        const t = window.setInterval(() => loadPeers(true), 6000);
+        return () => {
+            cancelled = true;
+            window.clearInterval(t);
+        };
+    }, []);
+
+    useEffect(() => {
+        if (!selectedPeerId) {
+            setMessages([]);
+            return undefined;
+        }
+        let cancelled = false;
+        const loadThread = async (silent = false) => {
+            if (!silent) setLoadingMsgs(true);
+            try {
+                const data = await api(`/api/chat/direct/${selectedPeerId}`);
+                if (cancelled) return;
+                setMessages(data.messages || []);
+                setChatError('');
+            } catch (e) {
+                if (!cancelled && !silent) setChatError(e.message);
+            } finally {
+                if (!cancelled && !silent) setLoadingMsgs(false);
+            }
+        };
+        loadThread(false);
+        const poll = window.setInterval(() => loadThread(true), 3000);
+        return () => {
+            cancelled = true;
+            window.clearInterval(poll);
+        };
+    }, [selectedPeerId]);
+
+    useEffect(() => {
+        listEndRef.current?.scrollIntoView({ behavior: 'smooth' });
+    }, [messages.length]);
+
+    const startRecording = async () => {
+        setChatError('');
+        if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === 'undefined') {
+            setChatError('Voice recording is not supported in this browser.');
+            return;
+        }
+        try {
+            clearVoice();
+            const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+            streamRef.current = stream;
+            const mimeType = MediaRecorder.isTypeSupported('audio/webm') ? 'audio/webm' : '';
+            const recorder = mimeType ? new MediaRecorder(stream, { mimeType }) : new MediaRecorder(stream);
+            chunksRef.current = [];
+            recorder.ondataavailable = (e) => { if (e.data?.size > 0) chunksRef.current.push(e.data); };
+            recorder.onstop = () => {
+                const blob = new Blob(chunksRef.current, { type: recorder.mimeType || 'audio/webm' });
+                setAudioBlob(blob);
+                setAudioUrl(URL.createObjectURL(blob));
+                stopTracks();
+                setRecording(false);
+            };
+            recorderRef.current = recorder;
+            recorder.start();
+            setRecordSeconds(0);
+            setRecording(true);
+            timerRef.current = window.setInterval(() => setRecordSeconds((s) => s + 1), 1000);
+        } catch {
+            stopTracks();
+            setChatError('Microphone access denied.');
+        }
+    };
+
+    const stopRecording = () => {
+        if (recorderRef.current && recorderRef.current.state !== 'inactive') {
+            recorderRef.current.stop();
+        } else {
+            stopTracks();
+            setRecording(false);
+        }
+    };
+
+    const sendDirect = async (event) => {
+        event.preventDefault();
+        if (!selectedPeerId || sending || recording) return;
+        const trimmed = text.trim();
+        if (!trimmed && !audioBlob) return;
+        setSending(true);
+        setChatError('');
+        try {
+            const body = new FormData();
+            if (trimmed) body.append('text', trimmed);
+            if (audioBlob) {
+                const ext = audioBlob.type.includes('mp4') ? 'm4a' : audioBlob.type.includes('ogg') ? 'ogg' : 'webm';
+                body.append('voiceNote', audioBlob, `direct-voice.${ext}`);
+            }
+            const created = await api(`/api/chat/direct/${selectedPeerId}`, { method: 'POST', body });
+            setMessages((prev) => [...prev, created]);
+            setText('');
+            clearVoice();
+        } catch (e) {
+            setChatError(e.message);
+        } finally {
+            setSending(false);
+        }
+    };
+
+    const activePeer = peers.find((p) => String(p._id) === String(selectedPeerId));
+    const isClient = user?.role === 'client';
+
+    return <>
+        <Header
+            title="Personal chat"
+            subtitle={isClient ? 'Private 1-on-1 chat (text & voice) with your assigned Editors.' : 'Private 1-on-1 chat (text & voice) with your assigned Clients.'}
+        />
+        {chatError && <div className="alert page-alert">{chatError}</div>}
+        {loadingPeers ? (
+            <div className="empty wallet-empty-card"><strong>Loading contacts…</strong></div>
+        ) : peers.length === 0 ? (
+            <div className="empty wallet-empty-card">
+                <strong>No personal chat contacts yet</strong>
+                <p>{isClient ? 'Once your Project Manager assigns editors to you, you can chat directly with them here.' : 'Once a Project Manager assigns you to a client, you can chat directly with that client here.'}</p>
+            </div>
+        ) : (
+            <div className="personal-chat-shell">
+                <aside className="personal-chat-peers">
+                    <p className="eyebrow">{isClient ? 'ASSIGNED EDITORS' : 'ASSIGNED CLIENTS'}</p>
+                    <div className="peer-list">
+                        {peers.map((peer) => (
+                            <button
+                                key={peer._id}
+                                type="button"
+                                className={`peer-item ${String(selectedPeerId) === String(peer._id) ? 'active' : ''}`}
+                                onClick={() => setSelectedPeerId(peer._id)}
+                            >
+                                <div className="avatar">{peer.name?.charAt(0)?.toUpperCase() || 'U'}</div>
+                                <div>
+                                    <strong>{peer.name}</strong>
+                                    <small>{peer.role === 'editor' ? (peer.roleType || 'Editor') : 'Client'}</small>
+                                </div>
+                            </button>
+                        ))}
+                    </div>
+                </aside>
+                <section className="personal-chat-thread">
+                    <div className="personal-chat-head">
+                        <div>
+                            <strong>{activePeer?.name || 'Select contact'}</strong>
+                            <small>{activePeer?.email || ''}</small>
+                        </div>
+                        <span className="monthly-badge is-live">● Private 1-on-1</span>
+                    </div>
+                    <div className="chat-messages personal-chat-messages">
+                        {loadingMsgs ? (
+                            <div className="chat-empty">Loading conversation…</div>
+                        ) : messages.length === 0 ? (
+                            <div className="chat-empty">Start a private conversation with {activePeer?.name || 'your contact'} using text or voice note.</div>
+                        ) : messages.map((msg) => {
+                            const isMine = String(msg.sender?._id || msg.sender) === String(user?.id || user?._id);
+                            return (
+                                <div className={`chat-bubble ${isMine ? 'is-mine' : 'is-theirs'}`} key={msg._id}>
+                                    <div className="chat-bubble-meta">
+                                        <strong>{isMine ? 'You' : (msg.sender?.name || msg.senderRole)}</strong>
+                                        <span>{new Date(msg.createdAt).toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' })}</span>
+                                    </div>
+                                    {msg.text && <p>{msg.text}</p>}
+                                    {msg.voiceNoteUrl && <audio className="voice-player chat-audio" controls src={msg.voiceNoteUrl} preload="metadata" />}
+                                </div>
+                            );
+                        })}
+                        <div ref={listEndRef} />
+                    </div>
+                    <form className="chat-form" onSubmit={sendDirect}>
+                        {recording && (
+                            <div className="chat-recording-bar">
+                                <span className="voice-rec-badge"><i></i> Recording {pad2(Math.floor(recordSeconds / 60))}:{pad2(recordSeconds % 60)}</span>
+                                <button type="button" className="primary compact voice-stop-btn" onClick={stopRecording}>⏹ Stop</button>
+                            </div>
+                        )}
+                        {audioUrl && !recording && (
+                            <div className="chat-voice-preview">
+                                <audio className="voice-player" controls src={audioUrl} />
+                                <button type="button" className="secondary compact payout-delete" onClick={clearVoice}>Remove</button>
+                            </div>
+                        )}
+                        <div className="chat-input-row">
+                            <button type="button" className="secondary chat-mic-btn" title="Record voice note" disabled={sending || recording} onClick={startRecording}>🎙</button>
+                            <input
+                                placeholder={`Message ${activePeer?.name || ''}…`}
+                                value={text}
+                                disabled={sending || recording || !selectedPeerId}
+                                onChange={(e) => setText(e.target.value)}
+                            />
+                            <button type="submit" className="primary" disabled={sending || recording || !selectedPeerId || (!text.trim() && !audioBlob)}>
+                                {sending ? 'Sending…' : 'Send →'}
+                            </button>
+                        </div>
+                    </form>
+                </section>
+            </div>
+        )}
+    </>;
 }
 
 function ProjectCard({ project, submission, nowMs, onViewDetails, onOpenChat, onSubmit, submittingId }) {
@@ -711,6 +1622,13 @@ function ProjectCard({ project, submission, nowMs, onViewDetails, onOpenChat, on
     return <article className={`project-card ${project.status === 'Open' ? 'project-available' : ''}`}>
         <div className="card-head"><span className={`status ${statusClass(project.status)}`}>{statusLabel(project.status)}</span><strong>{money(project.amount)}</strong></div>
         <p className="client-name">{project.clientName}</p><h3>{project.name}</h3><p className="description">{project.description}</p>
+        {project.briefVoiceUrl && <div className="brief-voice-inline"><small>🎙 Client voice brief</small><audio className="voice-player" controls src={project.briefVoiceUrl} preload="metadata" /></div>}
+        {(project.footageLink || project.referenceLink) && (
+            <div className="project-detail-links card-drive-links">
+                {project.footageLink && <a className="video-link" href={project.footageLink} target="_blank" rel="noreferrer">📁 Footage Drive ↗</a>}
+                {project.referenceLink && <a className="video-link" href={project.referenceLink} target="_blank" rel="noreferrer">▶ Reference ↗</a>}
+            </div>
+        )}
         <div className="project-meta"><span>◷ Due {formatDeadline(project.deadline)}</span><span>{project.referenceLink ? '▶ Reference included' : '▶ Brief ready'}</span></div>
         {project.status === 'Revision Requested' && (submission?.comment || submission?.voiceNoteUrl) && (
             <div className="revision-note">
@@ -726,7 +1644,7 @@ function ProjectCard({ project, submission, nowMs, onViewDetails, onOpenChat, on
         )}
         {isSubmittedOrDone && (
             <div className="countdown-banner is-submitted">
-                <span>✓ {project.status === 'Completed' ? 'Completed & credited' : project.status === 'Admin Approved' ? 'Admin approved · awaiting client' : 'Sent to Admin for review'}</span>
+                <span>✓ {project.status === 'Completed' ? 'Completed & credited' : project.status === 'Admin Approved' ? 'Approved · awaiting client' : 'Sent to Client for review'}</span>
                 <strong>{project.status}</strong>
             </div>
         )}
@@ -739,16 +1657,16 @@ function ProjectCard({ project, submission, nowMs, onViewDetails, onOpenChat, on
                 <input placeholder={project.status === 'Revision Requested' ? 'Paste updated Drive or YouTube link' : 'Paste Drive or YouTube link'} value={link} disabled={countdown.expired || isThisSubmitting} onChange={(e) => setLink(e.target.value)} />
                 <button type="button" className="primary" disabled={countdown.expired || isThisSubmitting} onClick={handleCardSubmit}>{isThisSubmitting ? 'Sending…' : project.status === 'Revision Requested' ? 'Upload again' : 'Submit'}</button>
             </div>
-            {countdown.expired && <small className="countdown-expired-note">00:00:00 reached — contact admin to extend deadline.</small>}
+            {countdown.expired && <small className="countdown-expired-note">00:00:00 reached — contact client/manager to extend deadline.</small>}
             <div className="card-footer-actions">
                 {onViewDetails && <button type="button" className="secondary compact" onClick={() => onViewDetails(project)}>Details</button>}
-                {onOpenChat && <button type="button" className="secondary compact" onClick={() => onOpenChat(project)}>💬 Chat with Admin</button>}
+                {onOpenChat && <button type="button" className="secondary compact" onClick={() => onOpenChat(project)}>💬 Chat with Client</button>}
             </div>
         </>}
         {isSubmittedOrDone && (
             <div className="card-footer-actions">
                 {onViewDetails && <button type="button" className="secondary compact" onClick={() => onViewDetails(project)}>Details</button>}
-                {onOpenChat && <button type="button" className="secondary compact" onClick={() => onOpenChat(project)}>💬 Chat with Admin</button>}
+                {onOpenChat && <button type="button" className="secondary compact" onClick={() => onOpenChat(project)}>💬 Chat with Client</button>}
             </div>
         )}
     </article>;
@@ -763,28 +1681,22 @@ function EditorView({ onBusy, page, user, onUserUpdate, onNavigate }) {
     const [walletPreview, setWalletPreview] = useState(null);
     const [selectedProject, setSelectedProject] = useState(null);
     const [chatProject, setChatProject] = useState(null);
+    const [chatPeerId, setChatPeerId] = useState('');
     const [modalLink, setModalLink] = useState('');
     const [modalError, setModalError] = useState('');
     const [nowMs, setNowMs] = useState(() => Date.now());
     const [error, setError] = useState('');
     const [notice, setNotice] = useState('');
     const [filter, setFilter] = useState('All');
-    const [profile, setProfile] = useState({ name: user?.name || '', email: user?.email || '', phone: user?.phone || '', roleType: user?.roleType || 'Editor' });
-    const [profileStatus, setProfileStatus] = useState('');
-    const profileLoadedRef = useRef(false);
 
     const failCountRef = useRef(0);
     const load = async (silent = false) => {
         try {
-            const [p, s, w, me] = await Promise.all([api('/api/projects'), api('/api/submissions'), api('/api/wallet'), api('/api/me')]);
+            const [p, s, w] = await Promise.all([api('/api/projects'), api('/api/submissions'), api('/api/wallet')]);
             failCountRef.current = 0;
             setProjects(p);
             setSubmissions(s);
             setWallet(w);
-            if (me && !profileLoadedRef.current) {
-                profileLoadedRef.current = true;
-                setProfile({ name: me.name || '', email: me.email || '', phone: me.phone || '', roleType: me.roleType || 'Editor' });
-            }
             setError('');
         }
         catch (err) {
@@ -883,13 +1795,23 @@ function EditorView({ onBusy, page, user, onUserUpdate, onNavigate }) {
         {notice && <div className="login-notice page-alert" role="status">{notice}</div>}
         {page === 'marketplace' && <>
             <Header title="Project marketplace" subtitle="Choose from the latest available editing projects." />
+            {Array.isArray(user?.assignedClients) && user.assignedClients.length > 0 && (
+                <div className="login-notice page-alert admin-notice-banner" role="status">
+                    <span>🔒 Permanent editor for: <strong>{user.assignedClients.map((c) => c.name).join(', ')}</strong> — showing only their projects.</span>
+                </div>
+            )}
             {openProjects.length > 0 && <div className="marketplace-alert" role="alert"><span className="alert-bell">🔔</span><div><strong>{openProjects.length} new project{openProjects.length === 1 ? '' : 's'} available</strong><p>Open Details to review brief, footage &amp; deadline before accepting.</p></div><b>{openProjects.length}</b></div>}
             <div className="market-summary"><div><small>Available projects</small><strong>{openProjects.length}</strong></div><div><small>My active work</small><strong>{mine.filter((project) => project.status !== 'Completed').length}</strong></div><div><small>Completed</small><strong>{mine.filter((project) => project.status === 'Completed').length}</strong></div></div>
             <div className="section-head"><div><p className="eyebrow">AVAILABLE NOW</p><h2>Open projects <span>{openProjects.length}</span></h2></div></div>
             <div className="project-grid">{openProjects.map((project) => <ProjectCard key={project._id} project={project} nowMs={nowMs} onViewDetails={(p) => { setModalLink(''); setModalError(''); setSelectedProject(p); }} />)}{openProjects.length === 0 && <div className="empty">No open projects right now.</div>}</div>
         </>}
         {page === 'projects' && <>
-            <Header title="My projects" subtitle="Track submissions, live countdown timers, and completed work." />
+            <Header title="My projects" subtitle="Track auto-assigned permanent client projects, submissions, live countdown timers, and completed work." />
+            {Array.isArray(user?.assignedClients) && user.assignedClients.length > 0 && (
+                <div className="login-notice page-alert admin-notice-banner" role="status">
+                    <span>🔒 Permanent editor for: <strong>{user.assignedClients.map((c) => c.name).join(', ')}</strong> — new uploads from your client auto-assign directly here.</span>
+                </div>
+            )}
             <div className="project-summary-bar">
                 <div><small>Total projects</small><strong>{mine.length}</strong></div>
                 <div><small>In progress</small><strong>{mine.filter((project) => project.status === 'In Progress').length}</strong></div>
@@ -997,65 +1919,8 @@ function EditorView({ onBusy, page, user, onUserUpdate, onNavigate }) {
                 </section>
             </div>}
         </>}
-        {page === 'settings' && <>
-            <Header title="My details" subtitle="Manage your name, email, WhatsApp number, and specialty." />
-            <div className="settings-grid">
-                <form className="settings-card" onSubmit={async (event) => {
-                    event.preventDefault();
-                    setProfileStatus('Saving…');
-                    try {
-                        const updated = await api('/api/me', { method: 'PATCH', body: JSON.stringify(profile) });
-                        const nextUser = { id: updated._id, name: updated.name, email: updated.email, phone: updated.phone || '', role: updated.role, roleType: updated.roleType || 'Editor' };
-                        localStorage.setItem('frameflow_user', JSON.stringify(nextUser));
-                        if (onUserUpdate) onUserUpdate(nextUser);
-                        setProfile({ name: updated.name || '', email: updated.email || '', phone: updated.phone || '', roleType: updated.roleType || 'Editor' });
-                        setProfileStatus('Your details saved successfully.');
-                    } catch (e) { setProfileStatus(e.message); }
-                }}>
-                    <div className="settings-heading">
-                        <div className="avatar large">{profile.name?.charAt(0)?.toUpperCase() || 'E'}</div>
-                        <div><p className="eyebrow">USER INFORMATION</p><h2>Contact &amp; profile</h2></div>
-                    </div>
-                    <label>Full name<input required value={profile.name} onChange={(e) => setProfile({ ...profile, name: e.target.value })} /></label>
-                    <label>Email address<input required type="email" value={profile.email} onChange={(e) => setProfile({ ...profile, email: e.target.value })} /></label>
-                    <label>WhatsApp / Phone number<input required type="tel" value={profile.phone} onChange={(e) => setProfile({ ...profile, phone: e.target.value })} placeholder="919876543210" /></label>
-                    <div className="role-type-field">
-                        <span>Role type</span>
-                        <div className="role-type-cards" role="radiogroup" aria-label="Role type">
-                            {[
-                                ['Editor', '✂', 'Video editing & cuts'],
-                                ['Designer', '✦', 'Motion & graphics']
-                            ].map(([val, icon, desc]) => (
-                                <button
-                                    key={val}
-                                    type="button"
-                                    role="radio"
-                                    aria-checked={profile.roleType === val}
-                                    className={`role-type-card ${profile.roleType === val ? 'active' : ''}`}
-                                    onClick={() => setProfile({ ...profile, roleType: val })}
-                                >
-                                    <span className="role-type-icon">{icon}</span>
-                                    <div>
-                                        <strong>{val}</strong>
-                                        <small>{desc}</small>
-                                    </div>
-                                    <i className="role-type-check">{profile.roleType === val ? '✓' : ''}</i>
-                                </button>
-                            ))}
-                        </div>
-                    </div>
-                    {profileStatus && <div className="settings-status">{profileStatus}</div>}
-                    <div className="settings-actions"><button className="primary" type="submit">Save my details</button></div>
-                </form>
-                <aside className="notification-card">
-                    <p className="eyebrow">ACCOUNT STATUS</p>
-                    <h2>Notification channels</h2>
-                    <div className="channel-row"><span>✉</span><div><strong>Email</strong><small>{profile.email || 'Not set'}</small></div></div>
-                    <div className="channel-row"><span>◉</span><div><strong>WhatsApp</strong><small>{profile.phone || 'Not set'}</small></div></div>
-                    <div className="channel-row"><span>✂</span><div><strong>Specialty</strong><small>{profile.roleType || 'Editor'}</small></div></div>
-                </aside>
-            </div>
-        </>}
+        {page === 'chat' && <PersonalChatSection user={user} initialPeerId={chatPeerId} />}
+        {page === 'settings' && <MyDetailsSection user={user} onUserUpdate={onUserUpdate} title="My details" subtitle="Manage your name, email, WhatsApp number, and specialty." showRoleType />}
         {selectedProject && (() => {
             const activeProject = projects.find((item) => item._id === selectedProject._id) || selectedProject;
             const modalCountdown = formatCountdown(activeProject.deadline, nowMs);
@@ -1077,7 +1942,7 @@ function EditorView({ onBusy, page, user, onUserUpdate, onNavigate }) {
                     </div>
                     {activeProject.status === 'Revision Requested' && (modalSubmission?.comment || modalSubmission?.voiceNoteUrl) && (
                         <div className="revision-note">
-                            <strong>⚠ Admin Rework feedback:</strong> {modalSubmission.comment || 'Listen to the voice message below.'}
+                            <strong>⚠ Rework feedback:</strong> {modalSubmission.comment || 'Listen to the voice message below.'}
                             {modalSubmission.voiceNoteUrl && <audio className="voice-player" controls src={modalSubmission.voiceNoteUrl} preload="metadata" />}
                         </div>
                     )}
@@ -1092,6 +1957,12 @@ function EditorView({ onBusy, page, user, onUserUpdate, onNavigate }) {
                     <div className="project-detail-brief">
                         <strong>Project brief</strong>
                         <p>{activeProject.description}</p>
+                        {activeProject.briefVoiceUrl && (
+                            <div className="brief-voice-inline">
+                                <small>🎙 Client voice instructions</small>
+                                <audio className="voice-player" controls src={activeProject.briefVoiceUrl} preload="metadata" />
+                            </div>
+                        )}
                     </div>
                     <div className="project-detail-links">
                         {activeProject.footageLink && <a className="video-link" href={activeProject.footageLink} target="_blank" rel="noreferrer">📁 Open raw footage ↗</a>}
@@ -1112,7 +1983,10 @@ function EditorView({ onBusy, page, user, onUserUpdate, onNavigate }) {
                     <div className="payout-dialog-actions">
                         <button type="button" className="secondary" onClick={() => setSelectedProject(null)}>Close</button>
                         {activeProject.status !== 'Open' && (
-                            <button type="button" className="secondary" onClick={() => { const target = activeProject; setSelectedProject(null); setChatProject(target); }}>💬 Chat with Admin</button>
+                            <>
+                                <button type="button" className="secondary" onClick={() => { const target = activeProject; setSelectedProject(null); setChatProject(target); }}>💬 Project chat</button>
+                                {activeProject.createdBy?._id && <button type="button" className="secondary" onClick={() => { setChatPeerId(activeProject.createdBy._id); setSelectedProject(null); onNavigate('chat'); }}>💬 Personal chat</button>}
+                            </>
                         )}
                         {activeProject.status === 'Open' && (
                             <button type="button" className="primary" disabled={modalCountdown.expired} onClick={() => claim(activeProject)}>
@@ -1128,7 +2002,10 @@ function EditorView({ onBusy, page, user, onUserUpdate, onNavigate }) {
 }
 
 function AdminView({ onBusy, page, user, onUserUpdate, onNavigate }) {
-    const [projects, setProjects] = useState([]); const [submissions, setSubmissions] = useState([]); const [editors, setEditors] = useState([]); const [admins, setAdmins] = useState([]); const [invites, setInvites] = useState([]); const [payments, setPayments] = useState([]); const [dashboard, setDashboard] = useState(null); const [showForm, setShowForm] = useState(false); const [error, setError] = useState(''); const [accountNotice, setAccountNotice] = useState('');
+    const [projects, setProjects] = useState([]); const [submissions, setSubmissions] = useState([]); const [clientReviews, setClientReviews] = useState([]); const [editors, setEditors] = useState([]); const [allUsers, setAllUsers] = useState([]); const [invites, setInvites] = useState([]); const [payments, setPayments] = useState([]); const [clientPayments, setClientPayments] = useState([]); const [dashboard, setDashboard] = useState(null); const [showForm, setShowForm] = useState(false); const [error, setError] = useState(''); const [accountNotice, setAccountNotice] = useState('');
+    const [userRoleTab, setUserRoleTab] = useState('editor');
+    const [paymentTab, setPaymentTab] = useState('clients');
+    const [managingClientPaymentId, setManagingClientPaymentId] = useState(null);
     const [createUserModal, setCreateUserModal] = useState(null);
     const [userPageForm, setUserPageForm] = useState({
         mode: 'invite',
@@ -1137,6 +2014,7 @@ function AdminView({ onBusy, page, user, onUserUpdate, onNavigate }) {
         email: '',
         phone: '',
         roleType: 'Editor',
+        assignedManager: '',
         password: '',
         generatedLink: '',
         emailSent: false,
@@ -1144,7 +2022,12 @@ function AdminView({ onBusy, page, user, onUserUpdate, onNavigate }) {
         error: '',
         submitting: false
     });
+    const admins = allUsers.filter((item) => item.role === 'admin');
+    const managers = [...allUsers.filter((item) => item.role === 'project_manager')].sort((a, b) => (a.name || '').localeCompare(b.name || '', undefined, { sensitivity: 'base' }));
+    const clients = allUsers.filter((item) => item.role === 'client');
     const [managingAdminId, setManagingAdminId] = useState(null);
+    const [assigningClientId, setAssigningClientId] = useState(null);
+    const [editingManager, setEditingManager] = useState(null);
     const [revokingInviteId, setRevokingInviteId] = useState(null);
     const [payoutForm, setPayoutForm] = useState(null);
     const [payoutSubmitting, setPayoutSubmitting] = useState(false);
@@ -1181,23 +2064,27 @@ function AdminView({ onBusy, page, user, onUserUpdate, onNavigate }) {
     const profileLoadedRef = useRef(false);
     const load = async (silent = false) => {
         try {
-            const [p, s, ed, ad, inv, pay, dash, me] = await Promise.all([
+            const [p, s, cr, ed, usr, inv, pay, cpay, dash, me] = await Promise.all([
                 api('/api/projects'),
                 api('/api/submissions'),
+                api('/api/admin/client-reviews'),
                 api('/api/admin/editors'),
-                api('/api/admin/admins'),
+                api('/api/admin/users'),
                 api('/api/admin/invites'),
                 api('/api/admin/payments'),
+                api('/api/admin/client-payments'),
                 api('/api/admin/dashboard'),
                 api('/api/me')
             ]);
             failCountRef.current = 0;
             setProjects(p);
             setSubmissions(s);
+            setClientReviews(cr);
             setEditors(ed);
-            setAdmins(ad);
+            setAllUsers(usr);
             setInvites(inv);
             setPayments(pay);
+            setClientPayments(cpay);
             setDashboard(dash);
             if (me && !profileLoadedRef.current) {
                 profileLoadedRef.current = true;
@@ -1340,23 +2227,31 @@ function AdminView({ onBusy, page, user, onUserUpdate, onNavigate }) {
         catch (e) { setError(e.message); }
     };
     const approveClient = async (submission) => { try { await api(`/api/projects/${submission.project._id}/client-approve`, { method: 'POST', body: '{}' }); await load(); } catch (e) { setError(e.message); } };
-    const goToCreateUser = (role = 'editor', mode = 'invite', prefillEmail = '') => {
-        setAccountNotice('');
-        setUserPageForm({
-            mode,
-            role,
-            name: '',
-            email: prefillEmail,
-            phone: '',
-            roleType: 'Editor',
-            password: '',
-            generatedLink: '',
-            emailSent: false,
-            copied: false,
-            error: '',
-            submitting: false
-        });
-        onNavigate('create-user');
+    const updateClientPaymentStatus = async (paymentItem, nextStatus) => {
+        setManagingClientPaymentId(paymentItem._id);
+        setError('');
+        try {
+            const updated = await api(`/api/admin/client-payments/${paymentItem._id}`, {
+                method: 'PATCH',
+                body: JSON.stringify({ status: nextStatus })
+            });
+            setClientPayments((current) => current.map((item) => item._id === updated._id ? updated : item));
+            setAccountNotice(`Marked payment of ${money(updated.amount)} from ${updated.client?.name || 'Client'} as ${updated.status}.`);
+        } catch (e) {
+            setError(e.message);
+        } finally {
+            setManagingClientPaymentId(null);
+        }
+    };
+    const goToCreateUser = (role = 'editor', mode = 'direct', prefillEmail = '') => {
+        if (['editor', 'client', 'project_manager', 'admin'].includes(role)) {
+            setUserRoleTab(role);
+        }
+        onNavigate('users');
+        openCreateUserModal(role, mode);
+        if (prefillEmail) {
+            setCreateUserModal((prev) => prev ? { ...prev, email: prefillEmail } : prev);
+        }
     };
     const copyPageInvite = async () => {
         if (!userPageForm.generatedLink) return;
@@ -1370,7 +2265,7 @@ function AdminView({ onBusy, page, user, onUserUpdate, onNavigate }) {
     const submitUserPageForm = async (event) => {
         event.preventDefault();
         if (userPageForm.submitting) return;
-        const targetRole = userPageForm.role === 'admin' ? 'admin' : 'editor';
+        const targetRole = ROLE_OPTIONS.some((o) => o.value === userPageForm.role) ? userPageForm.role : 'editor';
         setUserPageForm((prev) => ({ ...prev, submitting: true, error: '', copied: false }));
         try {
             if (userPageForm.mode === 'invite') {
@@ -1380,7 +2275,8 @@ function AdminView({ onBusy, page, user, onUserUpdate, onNavigate }) {
                         ...(userPageForm.name.trim() ? { name: userPageForm.name.trim() } : {}),
                         email: userPageForm.email,
                         role: targetRole,
-                        ...(targetRole === 'editor' ? { roleType: userPageForm.roleType } : {})
+                        ...(targetRole === 'editor' ? { roleType: userPageForm.roleType } : {}),
+                        ...(targetRole === 'client' && userPageForm.assignedManager ? { assignedManager: userPageForm.assignedManager } : {})
                     })
                 });
                 const link = res.inviteUrl || `${window.location.origin}/#/invite?token=${res.token}`;
@@ -1395,22 +2291,23 @@ function AdminView({ onBusy, page, user, onUserUpdate, onNavigate }) {
                 await load();
                 return;
             }
-            const endpoint = targetRole === 'admin' ? '/api/admin/admins' : '/api/admin/editors';
             const payload = {
+                role: targetRole,
                 name: userPageForm.name,
                 email: userPageForm.email,
                 phone: userPageForm.phone,
                 ...(targetRole === 'editor' ? { roleType: userPageForm.roleType } : {}),
+                ...(targetRole === 'client' && userPageForm.assignedManager ? { assignedManager: userPageForm.assignedManager } : {}),
                 ...(userPageForm.password ? { password: userPageForm.password } : {})
             };
-            const created = await api(endpoint, { method: 'POST', body: JSON.stringify(payload) });
+            const created = await api('/api/admin/users', { method: 'POST', body: JSON.stringify(payload) });
             const emailNote = created.emailSent
                 ? 'Welcome email with login link sent!'
                 : created.emailError
                     ? `Welcome email could not be sent (${created.emailError}), but they can still sign in with Email OTP.`
                     : 'They can sign in immediately with Email OTP.';
-            setAccountNotice(`${targetRole === 'admin' ? 'Admin' : 'Editor'} account created for ${created.name} (${created.email}). ${emailNote}`);
-            setUserPageForm((prev) => ({ ...prev, name: '', email: '', phone: '', password: '', submitting: false, error: '' }));
+            setAccountNotice(`${roleLabel(targetRole, targetRole === 'editor' ? userPageForm.roleType : undefined)} account created for ${created.name} (${created.email}). ${emailNote}`);
+            setUserPageForm((prev) => ({ ...prev, name: '', email: '', phone: '', assignedManager: '', password: '', submitting: false, error: '' }));
             await load();
         } catch (e) {
             setUserPageForm((prev) => ({ ...prev, submitting: false, error: e.message }));
@@ -1425,6 +2322,8 @@ function AdminView({ onBusy, page, user, onUserUpdate, onNavigate }) {
             email: '',
             phone: '',
             roleType: 'Editor',
+            assignedManager: '',
+            monthlyVideoTarget: '',
             password: '',
             generatedLink: '',
             emailSent: false,
@@ -1449,7 +2348,7 @@ function AdminView({ onBusy, page, user, onUserUpdate, onNavigate }) {
     const submitCreateUser = async (event) => {
         event.preventDefault();
         if (!createUserModal || createUserModal.submitting) return;
-        const targetRole = createUserModal.role === 'admin' ? 'admin' : 'editor';
+        const targetRole = ROLE_OPTIONS.some((o) => o.value === createUserModal.role) ? createUserModal.role : 'editor';
         setCreateUserModal((prev) => prev ? { ...prev, submitting: true, error: '', copied: false } : prev);
         try {
             if (createUserModal.mode === 'invite') {
@@ -1459,7 +2358,8 @@ function AdminView({ onBusy, page, user, onUserUpdate, onNavigate }) {
                         ...(createUserModal.name.trim() ? { name: createUserModal.name.trim() } : {}),
                         email: createUserModal.email,
                         role: targetRole,
-                        ...(targetRole === 'editor' ? { roleType: createUserModal.roleType } : {})
+                        ...(targetRole === 'editor' ? { roleType: createUserModal.roleType } : {}),
+                        ...(targetRole === 'client' && createUserModal.assignedManager ? { assignedManager: createUserModal.assignedManager } : {})
                     })
                 });
                 const link = res.inviteUrl || `${window.location.origin}/#/invite?token=${res.token}`;
@@ -1474,22 +2374,24 @@ function AdminView({ onBusy, page, user, onUserUpdate, onNavigate }) {
                 await load();
                 return;
             }
-            const endpoint = targetRole === 'admin' ? '/api/admin/admins' : '/api/admin/editors';
             const payload = {
+                role: targetRole,
                 name: createUserModal.name,
                 email: createUserModal.email,
                 phone: createUserModal.phone,
                 ...(targetRole === 'editor' ? { roleType: createUserModal.roleType } : {}),
+                ...(targetRole === 'client' && createUserModal.assignedManager ? { assignedManager: createUserModal.assignedManager } : {}),
+                ...(targetRole === 'client' && createUserModal.monthlyVideoTarget !== '' ? { monthlyVideoTarget: Number(createUserModal.monthlyVideoTarget) || 0 } : {}),
                 ...(createUserModal.password ? { password: createUserModal.password } : {})
             };
-            const created = await api(endpoint, { method: 'POST', body: JSON.stringify(payload) });
+            const created = await api('/api/admin/users', { method: 'POST', body: JSON.stringify(payload) });
             setCreateUserModal(null);
             const emailNote = created.emailSent
                 ? 'Welcome email with login link sent!'
                 : created.emailError
                     ? `Welcome email failed (${created.emailError}), but they can still sign in with Email OTP.`
                     : 'They can sign in immediately with Email OTP.';
-            setAccountNotice(`${targetRole === 'admin' ? 'Admin' : 'Editor'} account created for ${created.name} (${created.email}). ${emailNote}`);
+            setAccountNotice(`${roleLabel(targetRole, targetRole === 'editor' ? createUserModal.roleType : undefined)} account created for ${created.name} (${created.email}). ${emailNote}`);
             await load();
         } catch (e) {
             setCreateUserModal((prev) => prev ? { ...prev, submitting: false, error: e.message } : prev);
@@ -1504,16 +2406,55 @@ function AdminView({ onBusy, page, user, onUserUpdate, onNavigate }) {
         } catch (e) { setError(e.message); }
         finally { setRevokingInviteId(null); }
     };
-    const manageAdmin = async (adminItem) => {
-        const nextActive = !adminItem.active;
+    const manageAdmin = async (accountItem) => {
+        const nextActive = !accountItem.active;
         const action = nextActive ? 'activate' : 'deactivate';
-        if (!window.confirm(`${action[0].toUpperCase()}${action.slice(1)} ${adminItem.name}'s admin account?`)) return;
-        setManagingAdminId(adminItem._id);
+        if (!window.confirm(`${action[0].toUpperCase()}${action.slice(1)} ${accountItem.name}'s ${getRoleOption(accountItem.role).shortLabel} account?`)) return;
+        setManagingAdminId(accountItem._id);
         try {
-            const updated = await api(`/api/admin/admins/${adminItem._id}`, { method: 'PATCH', body: JSON.stringify({ active: nextActive }) });
-            setAdmins((current) => current.map((item) => item._id === updated._id ? updated : item));
+            const updated = await api(`/api/admin/users/${accountItem._id}`, { method: 'PATCH', body: JSON.stringify({ active: nextActive }) });
+            setAllUsers((current) => current.map((item) => item._id === updated._id ? updated : item));
+            if (updated.role === 'editor') {
+                setEditors((current) => current.map((item) => item._id === updated._id ? updated : item));
+            }
         } catch (e) { setError(e.message); }
         finally { setManagingAdminId(null); }
+    };
+    const assignManagerToClient = async (clientItem, managerId) => {
+        setAssigningClientId(clientItem._id);
+        setError('');
+        try {
+            const updated = await api(`/api/admin/users/${clientItem._id}`, {
+                method: 'PATCH',
+                body: JSON.stringify({ assignedManager: managerId || null })
+            });
+            setAllUsers((current) => current.map((item) => item._id === updated._id ? updated : item));
+            const mgrName = updated.assignedManager?.name || 'Unassigned';
+            setAccountNotice(managerId ? `Assigned manager ${mgrName} to client ${updated.name}.` : `Removed assigned manager from ${updated.name}.`);
+            await load(true);
+        } catch (e) { setError(e.message); }
+        finally { setAssigningClientId(null); }
+    };
+    const saveEditedManager = async (event) => {
+        event.preventDefault();
+        if (!editingManager || editingManager.saving) return;
+        setEditingManager((prev) => prev ? { ...prev, saving: true, error: '' } : prev);
+        try {
+            const updated = await api(`/api/admin/users/${editingManager.id}`, {
+                method: 'PATCH',
+                body: JSON.stringify({
+                    name: editingManager.name,
+                    email: editingManager.email,
+                    phone: editingManager.phone
+                })
+            });
+            setAllUsers((current) => current.map((item) => item._id === updated._id ? updated : item));
+            setEditingManager(null);
+            setAccountNotice(`Updated manager ${updated.name} (${updated.email}).`);
+            await load(true);
+        } catch (e) {
+            setEditingManager((prev) => prev ? { ...prev, saving: false, error: e.message } : prev);
+        }
     };
     const openPayoutForm = (editorId) => {
         payoutScanIdRef.current += 1;
@@ -1630,7 +2571,7 @@ function AdminView({ onBusy, page, user, onUserUpdate, onNavigate }) {
         } catch (e) { setError(e.message); }
         finally { setPayoutDeleting(false); }
     };
-    const saveProfile = async (event) => { event.preventDefault(); setProfileStatus('Saving…'); try { const updated = await api('/api/me', { method: 'PATCH', body: JSON.stringify(profile) }); const nextUser = { id: updated._id, name: updated.name, email: updated.email, phone: updated.phone || '', role: updated.role }; localStorage.setItem('frameflow_user', JSON.stringify(nextUser)); onUserUpdate(nextUser); setProfile({ name: updated.name || '', email: updated.email || '', phone: updated.phone || '' }); setProfileStatus('Admin details saved successfully.'); } catch (e) { setProfileStatus(e.message); } };
+    const saveProfile = async (event) => { event.preventDefault(); setProfileStatus('Saving…'); try { const updated = await api('/api/me', { method: 'PATCH', body: JSON.stringify(profile) }); const nextUser = { id: updated._id, name: updated.name, email: updated.email, phone: updated.phone || '', role: updated.role, allowedRoles: updated.allowedRoles || user?.allowedRoles || [updated.role] }; localStorage.setItem('frameflow_user', JSON.stringify(nextUser)); onUserUpdate(nextUser); setProfile({ name: updated.name || '', email: updated.email || '', phone: updated.phone || '' }); setProfileStatus('Admin details saved successfully.'); } catch (e) { setProfileStatus(e.message); } };
     const testNotifications = async () => { setProfileStatus('Sending test notification…'); try { const result = await api('/api/admin/notifications/test', { method: 'POST', body: '{}' }); setProfileStatus(`Test sent to ${result.email}${result.phone ? ` and ${result.phone}` : ''}.`); } catch (e) { setProfileStatus(e.message); } };
     const saveProject = async (event) => {
         event.preventEvent?.();
@@ -1679,222 +2620,285 @@ function AdminView({ onBusy, page, user, onUserUpdate, onNavigate }) {
     return <>
         {error && <div className="alert page-alert">{error}</div>}
         {accountNotice && <div className="login-notice page-alert admin-notice-banner" role="status"><span>✓ {accountNotice}</span><button type="button" className="notice-dismiss" aria-label="Dismiss notice" onClick={() => setAccountNotice('')}>×</button></div>}
-        {page === 'dashboard' && <><Header title={`${getTimeGreeting()}, ${user?.name || 'Admin'}`} subtitle="A complete overview of projects, reviews and team activity." action={<div className="dashboard-actions"><span className="live-clock">◷ {liveTime}</span><button type="button" className="secondary" onClick={() => goToCreateUser('editor', 'invite')}>+ Create user</button><button type="button" className="primary" onClick={() => openProjectForm()}>+ New project</button></div>} />
-            {submissions.filter((s) => s.status === 'Submitted').length > 0 && (
-                <div className="marketplace-alert review-alert" role="alert">
-                    <span className="alert-bell">✓</span>
-                    <div>
-                        <strong>{submissions.filter((s) => s.status === 'Submitted').length} video submission{submissions.filter((s) => s.status === 'Submitted').length === 1 ? '' : 's'} ready for review</strong>
-                        <p>Review submitted Drive/YouTube links to approve or request revisions.</p>
-                    </div>
-                    <button type="button" className="primary compact" onClick={() => onNavigate('review')}>Open Review queue →</button>
-                </div>
-            )}
-            {dashboard && <div className="stats">{Object.entries(dashboard.statuses).map(([name, count]) => <div className="stat" key={name}><small>{name}</small><strong>{count}</strong><span>projects</span></div>)}</div>}
+        {page === 'dashboard' && <><Header title={`${getTimeGreeting()}, ${user?.name || 'Admin'}`} subtitle="A complete overview of month-wise projects, client payments, client reviews, and team activity." action={<div className="dashboard-actions"><span className="live-clock">◷ {liveTime}</span><button type="button" className="secondary" onClick={() => goToCreateUser('client', 'direct')}>+ Create user</button><button type="button" className="primary" onClick={() => openProjectForm()}>+ New project</button></div>} />
+            <MonthlyDashboardPanel role="admin" />
             <div className="dashboard-live-grid">
-                <section className="live-panel"><div className="live-panel-head"><div><p className="eyebrow">LIVE WORKSPACE</p><h2>Project activity</h2></div><span className="live-indicator"><i></i> Live</span></div><div className="live-timeline">
+                <section className="live-panel"><div className="live-panel-head"><div><p className="eyebrow">CLIENT PAYMENTS</p><h2>Recent payments from clients</h2></div><button type="button" className="secondary compact" onClick={() => onNavigate('payments')}>All payments →</button></div>
+                    {clientPayments.length === 0 ? (
+                        <div className="live-timeline"><div className="timeline-item"><span className="timeline-icon">₹</span><div><strong>No client payments yet</strong><p>Payments made by clients will appear here with transaction details.</p></div></div></div>
+                    ) : (
+                        <div className="live-timeline">{clientPayments.slice(0, 5).map((cp) => (
+                            <div className="timeline-item" key={cp._id}>
+                                <span className="timeline-icon">₹</span>
+                                <div>
+                                    <strong>{cp.client?.name || 'Client'} · {money(cp.amount)}</strong>
+                                    <p>{cp.project?.name || 'General payment'}{cp.transactionId ? ` · Tx: ${cp.transactionId}` : ''} · {cp.status} · {new Date(cp.createdAt).toLocaleDateString('en-IN', { day: 'numeric', month: 'short' })}</p>
+                                </div>
+                                <small>{cp.screenshotUrl ? <button type="button" className="secondary compact" onClick={() => setScreenshotPreview({ url: cp.screenshotUrl, editorName: cp.client?.name || 'Client', amount: cp.amount })}>Receipt</button> : cp.paymentMethod || 'Paid'}</small>
+                            </div>
+                        ))}</div>
+                    )}
+                </section>
+                <section className="live-panel"><div className="live-panel-head"><div><p className="eyebrow">LIVE WORKSPACE</p><h2>Client reviews &amp; activity</h2></div><span className="live-indicator"><i></i> Live</span></div><div className="live-timeline">
                     <div className="timeline-item"><span className="timeline-icon">◆</span><div><strong>Open projects</strong><p>{projects.filter((project) => project.status === 'Open').length} project(s) ready for editors</p></div><small>{projects.filter((project) => project.status === 'Open').length}</small></div>
-                    <div className="timeline-item"><span className="timeline-icon">✓</span><div><strong>Pending review</strong><p>{submissions.filter((s) => s.status === 'Submitted').length} submission(s) awaiting review</p></div><small>{submissions.filter((s) => s.status === 'Submitted').length}</small></div>
+                    <div className="timeline-item"><span className="timeline-icon">★</span><div><strong>Client video reviews</strong><p>{clientReviews.length} review(s) received from clients</p></div><small>{clientReviews.length}</small></div>
                 </div></section>
             </div>
         </>}
         {page === 'projects' && <><Header title="Projects" subtitle="Create, edit and track every assignment." action={<button className="primary" onClick={() => { setEditingProjectId(null); setForm({ name: '', clientName: '', footageLink: '', referenceLink: '', amount: '', description: '', deadline: '' }); setShowForm(true); }}>+ New project</button>} />{showForm && <form className="project-form" onSubmit={saveProject}><div className="form-title"><h2>{editingProjectId ? 'Edit project' : 'Create project'}</h2><button type="button" onClick={() => { setShowForm(false); setEditingProjectId(null); }}>×</button></div><div className="form-grid">
             {[['name', 'Project name'], ['clientName', 'Client name'], ['footageLink', 'Footage link'], ['referenceLink', 'Reference link'], ['amount', 'Quoted amount']].map(([key, label]) => <label key={key}>{label}<input required={key !== 'referenceLink'} type={key === 'amount' ? 'number' : 'text'} value={form[key]} onChange={(e) => setForm({ ...form, [key]: e.target.value })} /></label>)}
-            <label>Deadline (Date &amp; Time)<input required type="datetime-local" value={form.deadline} onChange={(e) => setForm({ ...form, deadline: e.target.value })} /></label>
+            <label>Deadline (Date &amp; Time)<DeadlineDateTimePicker required value={form.deadline} onChange={(val) => setForm({ ...form, deadline: val })} /></label>
             <label className="wide">Description<textarea required value={form.description} onChange={(e) => setForm({ ...form, description: e.target.value })} /></label>
-        </div><button className="primary">Publish project</button></form>}<div className="table-card"><table><thead><tr><th>Project</th><th>Client</th><th>Amount</th><th>Status</th><th>Deadline</th><th>Actions</th></tr></thead><tbody>{projects.map((project) => <tr key={project._id}><td><strong>{project.name}</strong><small>{project.assignedEditor?.name || 'Not assigned'}</small></td><td>{project.clientName}</td><td>{money(project.amount)}</td><td><span className={`status ${statusClass(project.status)}`}>{statusLabel(project.status)}</span></td><td>{formatDeadline(project.deadline)}</td>
+        </div><button className="primary">Publish project</button></form>}<div className="table-card"><table><thead><tr><th>Project</th><th>Client</th><th>Amount</th><th>Status</th><th>Deadline</th><th>Actions</th></tr></thead><tbody>{projects.map((project) => <tr key={project._id}><td><strong>{project.name}</strong><small>{project.assignedEditor?.name || 'Not assigned'}</small></td><td>{project.clientName}{project.assignedManager?.name && <small>Mgr: {project.assignedManager.name}</small>}</td><td>{money(project.amount)}</td><td><span className={`status ${statusClass(project.status)}`}>{statusLabel(project.status)}</span></td><td>{formatDeadline(project.deadline)}</td>
             <td><div className="table-actions">{project.assignedEditor && <button type="button" className="secondary compact action-chat" onClick={() => setChatProject(project)}>💬 Chat</button>}<button type="button" className="secondary compact action-edit" onClick={() => editProject(project)}>✎ Edit</button><button type="button" className="secondary compact action-delete" title="Delete project" onClick={() => deleteProject(project)}>🗑 Delete</button></div></td></tr>)}</tbody></table></div></>}
-        {page === 'review' && <><Header title="Review queue" subtitle="Review editor submissions, approve edits, or send voice rework." />{submissions.length === 0 ? (
+        {page === 'review' && <><Header title="Review queue" subtitle="Client ratings and feedback (goods &amp; bads) about your editors on delivered videos." />{clientReviews.length === 0 ? (
             <div className="empty wallet-empty-card">
-                <strong>No submissions in review queue yet</strong>
-                <p>When an editor submits a finished video link, it will appear here for your review.</p>
+                <strong>No client editor reviews received yet</strong>
+                <p>When a client reviews an editor from their Review queue, their rating, goods, and bads will appear here.</p>
             </div>
         ) : (
-            <div className="project-grid">{submissions.map((submission) => {
-                const projectStatus = submission.project?.status;
-                const isCompleted = projectStatus === 'Completed';
-                return <article className="review-card" key={submission._id}>
+            <div className="project-grid">{clientReviews.map((item) => (
+                <article className="review-card" key={item._id}>
                     <div className="card-head">
-                        <span className={`status ${statusClass(isCompleted ? 'Completed' : submission.status)}`}>{isCompleted ? 'Completed' : statusLabel(submission.status)}</span>
-                        <strong>{money(submission.project?.amount)}</strong>
+                        <span className="status completed">{item.clientReviewRating ? `${'★'.repeat(item.clientReviewRating)}${'☆'.repeat(5 - item.clientReviewRating)} (${item.clientReviewRating}/5)` : 'Editor Review'}</span>
+                        <strong>{money(item.amount)}</strong>
                     </div>
-                    <p className="client-name">{submission.project?.clientName || 'Client'}</p>
-                    <h3>{submission.project?.name || 'Untitled project'}</h3>
+                    <p className="client-name">{item.createdBy?.name || item.clientName || 'Client'}</p>
+                    <h3>{item.name || 'Untitled project'}</h3>
                     <div className="review-meta">
-                        <span>Editor: <strong>{submission.editor?.name || 'Editor'}</strong></span>
-                        <small>Submitted {formatDeadline(submission.createdAt)}</small>
+                        <span>Editor: <strong>{item.assignedEditor?.name || 'Unassigned'}</strong>{item.assignedManager?.name ? ` · Mgr: ${item.assignedManager.name}` : ''}</span>
+                        <small>Reviewed {formatDeadline(item.clientReviewedAt || item.updatedAt)}</small>
                     </div>
-                    {submission.status === 'Revision Requested' && (submission.comment || submission.voiceNoteUrl) && (
-                        <div className="revision-note">
-                            <strong>Rework feedback:</strong> {submission.comment || 'Voice rework sent'}
-                            {submission.voiceNoteUrl && <audio className="voice-player" controls src={submission.voiceNoteUrl} preload="metadata" />}
-                        </div>
-                    )}
-                    <a className="video-link" href={submission.link} target="_blank" rel="noreferrer">Open final video ↗</a>
-                    <button type="button" className="secondary compact review-chat-btn" onClick={() => setChatProject(projects.find((p) => p._id === submission.project?._id) || { ...submission.project, assignedEditor: submission.editor })}>💬 Chat with {submission.editor?.name || 'Editor'}</button>
-                    {submission.status === 'Submitted' && (
-                        <div className="button-row">
-                            <button type="button" className="secondary" onClick={() => review(submission, 'revision')}>Rework</button>
-                            <button type="button" className="primary" onClick={() => review(submission, 'approve')}>Approve edit</button>
-                        </div>
-                    )}
-                    {submission.status === 'Approved' && !isCompleted && (
-                        <div className="button-row">
-                            <button type="button" className="primary" onClick={() => approveClient(submission)}>Mark client approved (Credit wallet)</button>
-                        </div>
-                    )}
-                    {submission.status === 'Revision Requested' && (
-                        <div className="review-status-note">Waiting for editor to upload rework</div>
-                    )}
-                    {isCompleted && (
-                        <div className="countdown-banner is-submitted"><span>✓ Wallet credited</span><strong>Completed</strong></div>
-                    )}
-                </article>;
-            })}</div>
-        )}</>}
-        {page === 'editors' && <><Header title="Editor management" subtitle="Manage your freelance team, active assignments, and account status." action={<button type="button" className="primary" onClick={() => goToCreateUser('editor', 'invite')}>+ Create editor</button>} /><div className="editor-grid">{sortedEditors.map((editor) => {
-            const editorProjects = projects.filter((project) => project.assignedEditor && String(project.assignedEditor._id || project.assignedEditor) === String(editor._id));
-            const activeProjects = editorProjects.filter((project) => project.status !== 'Completed');
-            const completedCount = editorProjects.filter((project) => project.status === 'Completed').length;
-            return <article className={`editor-profile-card ${activeProjects.length > 0 ? 'working-now' : ''} ${editor.active ? 'is-active' : 'is-inactive'}`} key={editor._id}>
-                <div className="editor-card-head">
-                    <div className="editor-card-identity">
-                        <div className="avatar editor-card-avatar">{editor.name?.charAt(0)?.toUpperCase() || 'E'}</div>
-                        <div className="editor-card-meta">
-                            <h3>{editor.name}</h3>
-                            <p>{editor.roleType || 'Editor'} · {editor.email}</p>
-                        </div>
-                    </div>
-                    <span className={`editor-status ${editor.active ? 'active' : 'inactive'}`}>
-                        <i></i> {activeProjects.length > 0 ? 'Working' : editor.active ? 'Active' : 'Inactive'}
-                    </span>
-                </div>
-                <div className="editor-project-info">
-                    <div>
-                        <span>Current project</span>
-                        <strong>{activeProjects[0]?.name || 'No active project'}</strong>
-                    </div>
-                    <em className="editor-completed-pill">{completedCount} completed</em>
-                </div>
-                <div className="editor-card-actions">
-                    <button type="button" className="secondary compact" aria-label={`View ${editor.name}'s profile`} onClick={() => setSelectedEditor(editor)}>View profile</button>
-                    <button type="button" className="secondary compact" aria-label={`${editor.active ? 'Deactivate' : 'Activate'} ${editor.name}`} disabled={managingEditorId === editor._id} onClick={() => manageEditor(editor)}>{managingEditorId === editor._id ? 'Saving…' : editor.active ? 'Deactivate' : 'Activate'}</button>
-                </div>
-            </article>;
-        })}</div></>}
-        {page === 'create-user' && <>
-            <Header title="Create user" subtitle="Generate invite links or create new Admin and Editor accounts." />
-            <div className="settings-grid create-user-grid">
-                <section className="settings-card create-user-card">
-                    <div className="settings-heading">
-                        <div className="avatar large">+</div>
-                        <div>
-                            <p className="eyebrow">USER ONBOARDING</p>
-                            <h2>{userPageForm.mode === 'invite' ? 'Generate invite link' : userPageForm.role === 'admin' ? 'Create admin account' : 'Create editor account'}</h2>
-                        </div>
-                    </div>
-                    <div className="invite-mode-tabs" role="tablist" aria-label="Create user method">
-                        <button type="button" className={userPageForm.mode === 'invite' ? 'active' : ''} disabled={userPageForm.submitting} onClick={() => setUserPageForm((prev) => ({ ...prev, mode: 'invite', error: '', generatedLink: '' }))}>Invite link</button>
-                        <button type="button" className={userPageForm.mode === 'direct' ? 'active' : ''} disabled={userPageForm.submitting} onClick={() => setUserPageForm((prev) => ({ ...prev, mode: 'direct', error: '', generatedLink: '' }))}>Create directly</button>
-                    </div>
-                    <div className="role-selector create-user-role-tabs" aria-label="User role">
-                        <button type="button" className={userPageForm.role === 'admin' ? 'active' : ''} disabled={userPageForm.submitting} onClick={() => setUserPageForm((prev) => ({ ...prev, role: 'admin', error: '', generatedLink: '' }))}><span>♙</span> Admin</button>
-                        <button type="button" className={userPageForm.role === 'editor' ? 'active' : ''} disabled={userPageForm.submitting} onClick={() => setUserPageForm((prev) => ({ ...prev, role: 'editor', error: '', generatedLink: '' }))}><span>▶</span> Editor</button>
-                    </div>
-                    {userPageForm.generatedLink ? (
-                        <div className="invite-link-result">
-                            <div className="login-notice" role="status">
-                                ✓ Welcome invite link generated for <strong>{userPageForm.email}</strong> ({userPageForm.role === 'admin' ? 'Admin' : userPageForm.roleType}){userPageForm.emailSent ? ' and sent with a welcome email!' : '.'}
-                            </div>
-                            {userPageForm.emailError && <div className="alert">Email warning: {userPageForm.emailError} — copy and share the invite link manually below.</div>}
-                            <label className="payout-field">Shareable invite link (valid 7 days)
-                                <div className="invite-copy-row">
-                                    <input readOnly value={userPageForm.generatedLink} onFocus={(e) => e.target.select()} />
-                                    <button type="button" className="primary compact" onClick={copyPageInvite}>{userPageForm.copied ? 'Copied!' : 'Copy link'}</button>
+                    {(item.clientEditorGoods || item.clientEditorBads) ? (
+                        <div className="review-feedback-grid">
+                            {item.clientEditorGoods && (
+                                <div className="review-feedback-pill is-goods">
+                                    <strong>👍 Editor&apos;s Goods</strong>
+                                    <p>{item.clientEditorGoods}</p>
                                 </div>
-                                <small>Share this link with the user. They can open it, enter their name, and log in straight away.</small>
-                            </label>
-                            <div className="settings-actions">
-                                <button type="button" className="secondary" disabled={userPageForm.submitting} onClick={submitUserPageForm}>{userPageForm.submitting ? 'Sending…' : 'Resend invite email'}</button>
-                                <button type="button" className="primary" onClick={() => setUserPageForm((prev) => ({ ...prev, name: '', email: '', generatedLink: '', emailError: '', copied: false, error: '' }))}>Invite another user</button>
-                            </div>
-                        </div>
-                    ) : (
-                        <form onSubmit={submitUserPageForm}>
-                            {userPageForm.error && <div className="alert create-user-alert">{userPageForm.error}</div>}
-                            <label>{userPageForm.mode === 'invite' ? 'Full name (optional — for welcome email)' : 'Full name'}
-                                <input required={userPageForm.mode === 'direct'} placeholder={userPageForm.role === 'admin' ? 'e.g. Karthik' : 'e.g. Arun Kumar'} value={userPageForm.name} onChange={(e) => setUserPageForm((prev) => ({ ...prev, name: e.target.value }))} />
-                            </label>
-                            <label>Email address
-                                <input type="email" required placeholder="newuser@example.com" value={userPageForm.email} onChange={(e) => setUserPageForm((prev) => ({ ...prev, email: e.target.value }))} />
-                            </label>
-                            {userPageForm.mode === 'direct' && (
-                                <label>Phone / WhatsApp (optional)
-                                    <input type="tel" placeholder="919876543210" value={userPageForm.phone} onChange={(e) => setUserPageForm((prev) => ({ ...prev, phone: e.target.value }))} />
-                                </label>
                             )}
-                            {userPageForm.role === 'editor' && (
-                                <div className="role-type-field">
-                                    <span>Role type</span>
-                                    <div className="role-type-cards" role="radiogroup" aria-label="Role type">
-                                        {[
-                                            ['Editor', '✂', 'Video editing & cuts'],
-                                            ['Designer', '✦', 'Motion & graphics']
-                                        ].map(([val, icon, desc]) => (
-                                            <button
-                                                key={val}
-                                                type="button"
-                                                role="radio"
-                                                aria-checked={userPageForm.roleType === val}
-                                                className={`role-type-card ${userPageForm.roleType === val ? 'active' : ''}`}
-                                                onClick={() => setUserPageForm((prev) => ({ ...prev, roleType: val }))}
-                                            >
-                                                <span className="role-type-icon">{icon}</span>
-                                                <div>
-                                                    <strong>{val}</strong>
-                                                    <small>{desc}</small>
-                                                </div>
-                                                <i className="role-type-check">{userPageForm.roleType === val ? '✓' : ''}</i>
-                                            </button>
-                                        ))}
+                            {item.clientEditorBads && (
+                                <div className="review-feedback-pill is-bads">
+                                    <strong>👎 Editor&apos;s Bads</strong>
+                                    <p>{item.clientEditorBads}</p>
+                                </div>
+                            )}
+                        </div>
+                    ) : null}
+                    {(item.clientReviewComment || (!item.clientEditorGoods && !item.clientEditorBads)) && (
+                        <div className="revision-note client-review-quote">
+                            <strong>Client notes:</strong> {item.clientReviewComment || 'Rated without written notes.'}
+                        </div>
+                    )}
+                    {item.videoLink && <a className="video-link" href={item.videoLink} target="_blank" rel="noreferrer">Watch delivered video ↗</a>}
+                </article>
+            ))}</div>
+        )}</>}
+        {page === 'users' && <>
+            <Header
+                title="Users"
+                subtitle="Select Editors, Clients, Managers, or Admins below, or click + Create user to add a new account."
+                action={<button type="button" className="primary" onClick={() => openCreateUserModal(userRoleTab, 'direct')}>+ Create user ({userRoleTab === 'editor' ? 'Editor' : userRoleTab === 'client' ? 'Client' : userRoleTab === 'project_manager' ? 'Manager' : 'Admin'})</button>}
+            />
+            <div className="status-filter" role="tablist" aria-label="User category">
+                {[
+                    ['editor', 'Editors', sortedEditors.length],
+                    ['client', 'Clients', clients.length],
+                    ['project_manager', 'Managers', managers.length],
+                    ['admin', 'Admins', admins.length]
+                ].map(([key, label, count]) => (
+                    <button key={key} type="button" className={userRoleTab === key ? 'active' : ''} aria-selected={userRoleTab === key} onClick={() => setUserRoleTab(key)}>
+                        <span>{label}</span>
+                        <b>{count}</b>
+                    </button>
+                ))}
+            </div>
+            {userRoleTab === 'editor' && (
+                sortedEditors.length === 0 ? (
+                    <div className="empty wallet-empty-card">
+                        <strong>No editors created yet</strong>
+                        <p>Click "+ Create user" above to add a new Editor.</p>
+                    </div>
+                ) : (
+                    <div className="editor-grid">{sortedEditors.map((editor) => {
+                        const editorProjects = projects.filter((project) => project.assignedEditor && String(project.assignedEditor._id || project.assignedEditor) === String(editor._id));
+                        const activeProjects = editorProjects.filter((project) => project.status !== 'Completed');
+                        const completedCount = editorProjects.filter((project) => project.status === 'Completed').length;
+                        return <article className={`editor-profile-card ${activeProjects.length > 0 ? 'working-now' : ''} ${editor.active ? 'is-active' : 'is-inactive'}`} key={editor._id}>
+                            <div className="editor-card-head">
+                                <div className="editor-card-identity">
+                                    <div className="avatar editor-card-avatar">{editor.name?.charAt(0)?.toUpperCase() || 'E'}</div>
+                                    <div className="editor-card-meta">
+                                        <h3>{editor.name}</h3>
+                                        <p>{editor.roleType || 'Editor'} · {editor.email}</p>
                                     </div>
                                 </div>
-                            )}
-                            {userPageForm.mode === 'direct' && (
-                                <label>Password (optional)
-                                    <input type="password" minLength={8} placeholder="Leave blank for Email OTP login" value={userPageForm.password} onChange={(e) => setUserPageForm((prev) => ({ ...prev, password: e.target.value }))} />
-                                    <small className="field-help">User can sign in immediately using Email OTP sent to their email.</small>
-                                </label>
-                            )}
-                            <div className="settings-actions">
-                                <button type="submit" className="primary" disabled={userPageForm.submitting}>
-                                    {userPageForm.submitting ? 'Please wait…' : userPageForm.mode === 'invite' ? 'Generate invite link →' : userPageForm.role === 'admin' ? 'Create admin →' : 'Create editor →'}
-                                </button>
+                                <span className={`editor-status ${editor.active ? 'active' : 'inactive'}`}>
+                                    <i></i> {activeProjects.length > 0 ? 'Working' : editor.active ? 'Active' : 'Inactive'}
+                                </span>
                             </div>
-                        </form>
-                    )}
-                </section>
-                <aside className="notification-card">
-                    <p className="eyebrow">TEAM SUMMARY</p>
-                    <h2>Workspace access</h2>
-                    <div className="channel-row"><span>♙</span><div><strong>Admins</strong><small>{admins.length} account(s)</small></div></div>
-                    <div className="channel-row"><span>▶</span><div><strong>Editors</strong><small>{editors.length} account(s)</small></div></div>
-                    <div className="channel-row"><span>✉</span><div><strong>Pending invites</strong><small>{invites.length} active link(s)</small></div></div>
-                    <div className="create-user-side-actions">
-                        <button type="button" className="secondary compact" onClick={() => onNavigate('editors')}>Manage editors</button>
-                        <button type="button" className="secondary compact" onClick={() => onNavigate('settings')}>Admin details</button>
+                            <div className="editor-project-info">
+                                <div>
+                                    <span>Current project</span>
+                                    <strong>{activeProjects[0]?.name || 'No active project'}</strong>
+                                </div>
+                                <em className="editor-completed-pill">{completedCount} completed</em>
+                            </div>
+                            <div className="editor-card-actions">
+                                <button type="button" className="secondary compact" aria-label={`View ${editor.name}'s profile`} onClick={() => setSelectedEditor(editor)}>View profile</button>
+                                <button type="button" className="secondary compact" aria-label={`${editor.active ? 'Deactivate' : 'Activate'} ${editor.name}`} disabled={managingEditorId === editor._id} onClick={() => manageEditor(editor)}>{managingEditorId === editor._id ? 'Saving…' : editor.active ? 'Deactivate' : 'Activate'}</button>
+                            </div>
+                        </article>;
+                    })}</div>
+                )
+            )}
+            {userRoleTab === 'client' && (
+                clients.length === 0 ? (
+                    <div className="empty wallet-empty-card">
+                        <strong>No clients created yet</strong>
+                        <p>Click "+ Create user (Client)" above to enter a new Client and assign a manager.</p>
                     </div>
-                </aside>
-            </div>
+                ) : (
+                    <div className="editor-grid">
+                        {clients.map((clientItem) => {
+                            const currentManagerId = clientItem.assignedManager?._id || clientItem.assignedManager || '';
+                            const clientProjectsCount = projects.filter((p) => String(p.createdBy) === String(clientItem._id)).length;
+                            return (
+                                <article className={`editor-profile-card ${clientItem.active ? 'is-active' : 'is-inactive'}`} key={clientItem._id}>
+                                    <div className="editor-card-head">
+                                        <div className="editor-card-identity">
+                                            <div className="avatar editor-card-avatar">{clientItem.name?.charAt(0)?.toUpperCase() || 'C'}</div>
+                                            <div className="editor-card-meta">
+                                                <h3>{clientItem.name}</h3>
+                                                <p>Client · {clientItem.email}</p>
+                                            </div>
+                                        </div>
+                                        <span className={`editor-status ${clientItem.active ? 'active' : 'inactive'}`}>
+                                            <i></i> {clientItem.active ? 'Active' : 'Inactive'}
+                                        </span>
+                                    </div>
+                                    <div className="client-manager-box">
+                                        <label>
+                                            <span>Assigned manager</span>
+                                            <select
+                                                className="manager-assign-select"
+                                                value={currentManagerId}
+                                                disabled={assigningClientId === clientItem._id}
+                                                onChange={(e) => assignManagerToClient(clientItem, e.target.value)}
+                                            >
+                                                <option value="">Unassigned</option>
+                                                {managers.map((mgr) => (
+                                                    <option key={mgr._id} value={mgr._id}>{mgr.name}{mgr.active ? '' : ' (Inactive)'}</option>
+                                                ))}
+                                            </select>
+                                        </label>
+                                        <small>{clientProjectsCount} project(s) · {clientItem.phone || 'No phone'}</small>
+                                    </div>
+                                    <div className="editor-card-actions">
+                                        <button type="button" className="secondary compact" disabled={managingAdminId === clientItem._id} onClick={() => manageAdmin(clientItem)}>
+                                            {managingAdminId === clientItem._id ? 'Saving…' : clientItem.active ? 'Deactivate' : 'Activate'}
+                                        </button>
+                                    </div>
+                                </article>
+                            );
+                        })}
+                    </div>
+                )
+            )}
+            {userRoleTab === 'project_manager' && (
+                managers.length === 0 ? (
+                    <div className="empty wallet-empty-card">
+                        <strong>No managers added yet</strong>
+                        <p>Click "+ Create user (Manager)" above to add a Project Manager to the list.</p>
+                    </div>
+                ) : (
+                    <div className="editor-grid">
+                        {managers.map((mgr) => {
+                            const assignedClients = clients.filter((c) => String(c.assignedManager?._id || c.assignedManager) === String(mgr._id));
+                            return (
+                                <article className={`editor-profile-card ${mgr.active ? 'is-active' : 'is-inactive'}`} key={mgr._id}>
+                                    <div className="editor-card-head">
+                                        <div className="editor-card-identity">
+                                            <div className="avatar editor-card-avatar">{mgr.name?.charAt(0)?.toUpperCase() || 'M'}</div>
+                                            <div className="editor-card-meta">
+                                                <h3>{mgr.name}</h3>
+                                                <p>Manager · {mgr.email}</p>
+                                            </div>
+                                        </div>
+                                        <span className={`editor-status ${mgr.active ? 'active' : 'inactive'}`}>
+                                            <i></i> {mgr.active ? 'Active' : 'Inactive'}
+                                        </span>
+                                    </div>
+                                    <div className="editor-project-info">
+                                        <div>
+                                            <span>Assigned clients</span>
+                                            <strong>{assignedClients.length > 0 ? assignedClients.map((c) => c.name).join(', ') : 'No clients assigned'}</strong>
+                                        </div>
+                                        <em className="editor-completed-pill">{assignedClients.length} client{assignedClients.length === 1 ? '' : 's'}</em>
+                                    </div>
+                                    <div className="editor-card-actions">
+                                        <button type="button" className="secondary compact" onClick={() => setEditingManager({ id: mgr._id, name: mgr.name || '', email: mgr.email || '', phone: mgr.phone || '', saving: false, error: '' })}>✎ Edit details</button>
+                                        <button type="button" className="secondary compact" disabled={managingAdminId === mgr._id} onClick={() => manageAdmin(mgr)}>
+                                            {managingAdminId === mgr._id ? 'Saving…' : mgr.active ? 'Deactivate' : 'Activate'}
+                                        </button>
+                                    </div>
+                                </article>
+                            );
+                        })}
+                    </div>
+                )
+            )}
+            {userRoleTab === 'admin' && (
+                admins.length === 0 ? (
+                    <div className="empty wallet-empty-card">
+                        <strong>No admins added yet</strong>
+                        <p>Click "+ Create user (Admin)" above to add a new Admin account.</p>
+                    </div>
+                ) : (
+                    <div className="editor-grid">
+                        {admins.map((adminItem) => {
+                            const isSelf = String(adminItem._id) === String(user?.id || user?._id);
+                            return (
+                                <article className={`editor-profile-card ${adminItem.active ? 'is-active' : 'is-inactive'}`} key={adminItem._id}>
+                                    <div className="editor-card-head">
+                                        <div className="editor-card-identity">
+                                            <div className="avatar editor-card-avatar">{adminItem.name?.charAt(0)?.toUpperCase() || 'A'}</div>
+                                            <div className="editor-card-meta">
+                                                <h3>{adminItem.name} {isSelf && <small className="self-badge">(You)</small>}</h3>
+                                                <p>Admin · {adminItem.email}</p>
+                                            </div>
+                                        </div>
+                                        <span className={`editor-status ${adminItem.active ? 'active' : 'inactive'}`}>
+                                            <i></i> {adminItem.active ? 'Active' : 'Inactive'}
+                                        </span>
+                                    </div>
+                                    <div className="editor-project-info">
+                                        <div>
+                                            <span>Phone / WhatsApp</span>
+                                            <strong>{adminItem.phone || 'Not set'}</strong>
+                                        </div>
+                                        {!isSelf && (
+                                            <button type="button" className="secondary compact" disabled={managingAdminId === adminItem._id} onClick={() => manageAdmin(adminItem)}>
+                                                {managingAdminId === adminItem._id ? 'Saving…' : adminItem.active ? 'Deactivate' : 'Activate'}
+                                            </button>
+                                        )}
+                                    </div>
+                                </article>
+                            );
+                        })}
+                    </div>
+                )
+            )}
             <section className="admin-accounts-panel">
                 <div className="admin-accounts-head">
                     <div>
                         <p className="eyebrow">PENDING INVITATIONS</p>
                         <h2>Active invite links ({invites.length})</h2>
                     </div>
+                    <button type="button" className="secondary compact" onClick={() => openCreateUserModal(userRoleTab, 'invite')}>+ Invite link</button>
                 </div>
                 {invites.length === 0 ? (
-                    <div className="empty">No pending invite links yet. Enter an email above to generate an invite link.</div>
+                    <div className="empty">No pending invite links yet.</div>
                 ) : (
                     <div className="editor-grid">
                         {invites.map((inv) => (
@@ -1904,7 +2908,7 @@ function AdminView({ onBusy, page, user, onUserUpdate, onNavigate }) {
                                         <div className="avatar editor-card-avatar">{inv.email?.charAt(0)?.toUpperCase() || 'U'}</div>
                                         <div className="editor-card-meta">
                                             <h3>{inv.email}</h3>
-                                            <p>{inv.role === 'admin' ? 'Admin invite' : `${inv.roleType || 'Editor'} invite`} · Expires {new Date(inv.expiresAt).toLocaleDateString('en-IN', { day: 'numeric', month: 'short' })}</p>
+                                            <p>{roleLabel(inv.role, inv.roleType)} invite · Expires {new Date(inv.expiresAt).toLocaleDateString('en-IN', { day: 'numeric', month: 'short' })}</p>
                                         </div>
                                     </div>
                                     <span className="editor-status active"><i></i> Pending</span>
@@ -1921,7 +2925,51 @@ function AdminView({ onBusy, page, user, onUserUpdate, onNavigate }) {
                 )}
             </section>
         </>}
-        {page === 'payments' && <><Header title="Payments" subtitle="Upload payout screenshots and track balances." /><div className="table-card"><table><thead><tr><th>Editor</th><th>Wallet balance</th><th>Payout history</th><th>Action</th></tr></thead><tbody>{payments.map((item) => <tr key={item.editor._id}><td><strong>{item.editor.name}</strong><small>{item.editor.email}</small></td><td>{money(item.balance)}</td><td><div className="payout-history">{item.payouts?.length ? item.payouts.map((payout) => <div className="payout-entry" key={payout._id}><div><strong>{money(payout.amount)}</strong><small>{new Date(payout.createdAt).toLocaleDateString()} · {payout.status}{payout.upiTransactionId ? ` · UPI ${payout.upiTransactionId}` : ''}</small></div>{payout.screenshotUrl ? <div className="payout-entry-actions"><button type="button" className="secondary compact" onClick={() => setScreenshotPreview({ url: payout.screenshotUrl, editorName: item.editor.name, amount: payout.amount })}>View screenshot</button><button type="button" className="secondary compact payout-delete" onClick={() => setPayoutToDelete(payout)}>Delete screenshot</button></div> : <small className="payout-removed">Screenshot deleted</small>}</div>) : <small className="payout-empty">No payout screenshots yet.</small>}</div></td><td><button className="secondary" onClick={() => openPayoutForm(item.editor._id)}>Upload payout screenshot</button></td></tr>)}</tbody></table></div></>}
+        {page === 'payments' && <>
+            <Header title="Payments" subtitle="Track incoming payments from clients and manage editor payouts." />
+            <div className="status-filter" role="tablist" aria-label="Payment views">
+                <button type="button" className={paymentTab === 'clients' ? 'active' : ''} onClick={() => setPaymentTab('clients')}><span>Client payments</span><b>{clientPayments.length}</b></button>
+                <button type="button" className={paymentTab === 'editors' ? 'active' : ''} onClick={() => setPaymentTab('editors')}><span>Editor payouts</span><b>{payments.length}</b></button>
+            </div>
+            {paymentTab === 'clients' ? (
+                <div className="table-card">
+                    <table>
+                        <thead><tr><th>Client</th><th>Project</th><th>Amount</th><th>Transaction &amp; Note</th><th>Date</th><th>Status</th><th>Receipt</th><th>Actions</th></tr></thead>
+                        <tbody>
+                            {clientPayments.length === 0 ? (
+                                <tr><td colSpan="8" className="table-empty-cell">No client payments recorded yet. Payments submitted from a Client account appear here automatically.</td></tr>
+                            ) : clientPayments.map((cp) => (
+                                <tr key={cp._id}>
+                                    <td><strong>{cp.client?.name || 'Client'}</strong><small>{cp.client?.email}{cp.client?.assignedManager?.name ? ` · Mgr: ${cp.client.assignedManager.name}` : ''}</small></td>
+                                    <td>{cp.project?.name || 'General payment'}</td>
+                                    <td><strong>{money(cp.amount)}</strong></td>
+                                    <td>{cp.transactionId || cp.paymentMethod || 'UPI / Bank'}{cp.note && <small>{cp.note}</small>}</td>
+                                    <td>{new Date(cp.createdAt).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' })}</td>
+                                    <td><span className={`status ${cp.status === 'Paid' ? 'completed' : cp.status === 'Rejected' ? 'revision-requested' : 'submitted'}`}>{cp.status}</span></td>
+                                    <td>{cp.screenshotUrl ? <button type="button" className="secondary compact" onClick={() => setScreenshotPreview({ url: cp.screenshotUrl, editorName: cp.client?.name || 'Client', amount: cp.amount })}>View screenshot</button> : <small className="payout-empty">No image</small>}</td>
+                                    <td>
+                                        <div className="table-actions">
+                                            {cp.status !== 'Paid' && (
+                                                <button type="button" className="secondary compact" disabled={managingClientPaymentId === cp._id} onClick={() => updateClientPaymentStatus(cp, 'Paid')}>
+                                                    {managingClientPaymentId === cp._id ? 'Saving…' : 'Mark Paid'}
+                                                </button>
+                                            )}
+                                            {cp.status !== 'Rejected' && (
+                                                <button type="button" className="secondary compact payout-delete" disabled={managingClientPaymentId === cp._id} onClick={() => updateClientPaymentStatus(cp, 'Rejected')}>
+                                                    Reject
+                                                </button>
+                                            )}
+                                        </div>
+                                    </td>
+                                </tr>
+                            ))}
+                        </tbody>
+                    </table>
+                </div>
+            ) : (
+                <div className="table-card"><table><thead><tr><th>Editor</th><th>Wallet balance</th><th>Payout history</th><th>Action</th></tr></thead><tbody>{payments.map((item) => <tr key={item.editor._id}><td><strong>{item.editor.name}</strong><small>{item.editor.email}</small></td><td>{money(item.balance)}</td><td><div className="payout-history">{item.payouts?.length ? item.payouts.map((payout) => <div className="payout-entry" key={payout._id}><div><strong>{money(payout.amount)}</strong><small>{new Date(payout.createdAt).toLocaleDateString()} · {payout.status}{payout.upiTransactionId ? ` · UPI ${payout.upiTransactionId}` : ''}</small></div>{payout.screenshotUrl ? <div className="payout-entry-actions"><button type="button" className="secondary compact" onClick={() => setScreenshotPreview({ url: payout.screenshotUrl, editorName: item.editor.name, amount: payout.amount })}>View screenshot</button><button type="button" className="secondary compact payout-delete" onClick={() => setPayoutToDelete(payout)}>Delete screenshot</button></div> : <small className="payout-removed">Screenshot deleted</small>}</div>) : <small className="payout-empty">No payout screenshots yet.</small>}</div></td><td><button className="secondary" onClick={() => openPayoutForm(item.editor._id)}>Upload payout screenshot</button></td></tr>)}</tbody></table></div>
+            )}
+        </>}
         {page === 'settings' && <><Header title="Admin details" subtitle="Manage email, WhatsApp notification details, and admin access." action={<button type="button" className="primary" onClick={() => goToCreateUser('admin', 'invite')}>+ Create admin</button>} /><div className="settings-grid"><form className="settings-card" onSubmit={saveProfile}><div className="settings-heading"><div className="avatar large">{profile.name?.charAt(0) || 'A'}</div><div><p className="eyebrow">ACCOUNT INFORMATION</p><h2>Notification contact</h2></div></div><label>Admin name<input required value={profile.name} onChange={(e) => setProfile({ ...profile, name: e.target.value })} /></label><label>Admin email<input required type="email" value={profile.email} onChange={(e) => setProfile({ ...profile, email: e.target.value })} /></label><label>WhatsApp number<input required type="tel" value={profile.phone} onChange={(e) => setProfile({ ...profile, phone: e.target.value })} placeholder="919876543210" /></label>{profileStatus && <div className="settings-status">{profileStatus}</div>}<div className="settings-actions"><button className="primary" type="submit">Save admin details</button><button className="secondary" type="button" onClick={testNotifications}>Send test message</button></div></form><aside className="notification-card"><p className="eyebrow">NOTIFICATION STATUS</p><h2>Delivery channels</h2><div className="channel-row"><span>✉</span><div><strong>Email</strong><small>{profile.email}</small></div></div><div className="channel-row"><span>◉</span><div><strong>WhatsApp</strong><small>{profile.phone}</small></div></div></aside></div>
             <section className="admin-accounts-panel">
                 <div className="admin-accounts-head">
@@ -1942,7 +2990,7 @@ function AdminView({ onBusy, page, user, onUserUpdate, onNavigate }) {
                                         <div className="avatar editor-card-avatar">{inv.email?.charAt(0)?.toUpperCase() || 'U'}</div>
                                         <div className="editor-card-meta">
                                             <h3>{inv.email}</h3>
-                                            <p>{inv.role === 'admin' ? 'Admin invite' : `${inv.roleType || 'Editor'} invite`} · Expires {new Date(inv.expiresAt).toLocaleDateString('en-IN', { day: 'numeric', month: 'short' })}</p>
+                                            <p>{roleLabel(inv.role, inv.roleType)} invite · Expires {new Date(inv.expiresAt).toLocaleDateString('en-IN', { day: 'numeric', month: 'short' })}</p>
                                         </div>
                                     </div>
                                     <span className="editor-status active"><i></i> Pending</span>
@@ -1962,35 +3010,35 @@ function AdminView({ onBusy, page, user, onUserUpdate, onNavigate }) {
                 <div className="admin-accounts-head">
                     <div>
                         <p className="eyebrow">WORKSPACE ACCESS</p>
-                        <h2>Admin accounts ({admins.length})</h2>
+                        <h2>All login accounts ({allUsers.length})</h2>
                     </div>
-                    <button type="button" className="secondary compact" onClick={() => openCreateUserModal('admin')}>+ Add admin</button>
+                    <button type="button" className="secondary compact" onClick={() => openCreateUserModal('project_manager', 'direct')}>+ Add user</button>
                 </div>
                 <div className="editor-grid">
-                    {admins.map((adminItem) => {
-                        const isSelf = String(adminItem._id) === String(user?.id || user?._id);
+                    {allUsers.map((accountItem) => {
+                        const isSelf = String(accountItem._id) === String(user?.id || user?._id);
                         return (
-                            <article className={`editor-profile-card ${adminItem.active ? 'is-active' : 'is-inactive'}`} key={adminItem._id}>
+                            <article className={`editor-profile-card ${accountItem.active ? 'is-active' : 'is-inactive'}`} key={accountItem._id}>
                                 <div className="editor-card-head">
                                     <div className="editor-card-identity">
-                                        <div className="avatar editor-card-avatar">{adminItem.name?.charAt(0)?.toUpperCase() || 'A'}</div>
+                                        <div className="avatar editor-card-avatar">{accountItem.name?.charAt(0)?.toUpperCase() || 'U'}</div>
                                         <div className="editor-card-meta">
-                                            <h3>{adminItem.name} {isSelf && <small className="self-badge">(You)</small>}</h3>
-                                            <p>Admin · {adminItem.email}</p>
+                                            <h3>{accountItem.name} {isSelf && <small className="self-badge">(You)</small>}</h3>
+                                            <p>{roleLabel(accountItem.role, accountItem.roleType)} · {accountItem.email}</p>
                                         </div>
                                     </div>
-                                    <span className={`editor-status ${adminItem.active ? 'active' : 'inactive'}`}>
-                                        <i></i> {adminItem.active ? 'Active' : 'Inactive'}
+                                    <span className={`editor-status ${accountItem.active ? 'active' : 'inactive'}`}>
+                                        <i></i> {accountItem.active ? 'Active' : 'Inactive'}
                                     </span>
                                 </div>
                                 <div className="editor-project-info">
                                     <div>
                                         <span>Phone / WhatsApp</span>
-                                        <strong>{adminItem.phone || 'Not set'}</strong>
+                                        <strong>{accountItem.phone || 'Not set'}</strong>
                                     </div>
                                     {!isSelf && (
-                                        <button type="button" className="secondary compact" disabled={managingAdminId === adminItem._id} onClick={() => manageAdmin(adminItem)}>
-                                            {managingAdminId === adminItem._id ? 'Saving…' : adminItem.active ? 'Deactivate' : 'Activate'}
+                                        <button type="button" className="secondary compact" disabled={managingAdminId === accountItem._id} onClick={() => manageAdmin(accountItem)}>
+                                            {managingAdminId === accountItem._id ? 'Saving…' : accountItem.active ? 'Deactivate' : 'Activate'}
                                         </button>
                                     )}
                                 </div>
@@ -2124,7 +3172,7 @@ function AdminView({ onBusy, page, user, onUserUpdate, onNavigate }) {
                         <textarea className="rework-textarea" rows="3" placeholder="Mention timestamps or extra notes for the editor..." value={reworkComment} onChange={(e) => setReworkComment(e.target.value)} />
                     </label>
                     <label className="payout-field">Rework deadline (Date &amp; Time)
-                        <input type="datetime-local" value={reworkDeadline} onChange={(e) => setReworkDeadline(e.target.value)} />
+                        <DeadlineDateTimePicker value={reworkDeadline} onChange={(val) => setReworkDeadline(val)} placeholder="Keep existing or pick new deadline" />
                     </label>
                     <div className="payout-dialog-actions">
                         <button type="button" className="secondary" disabled={reworkSubmitting} onClick={closeReworkModal}>Cancel</button>
@@ -2139,8 +3187,8 @@ function AdminView({ onBusy, page, user, onUserUpdate, onNavigate }) {
                 <section className="payout-dialog user-create-dialog" role="dialog" aria-modal="true" aria-labelledby="create-user-title">
                     <div className="payout-dialog-heading">
                         <div>
-                            <p className="eyebrow">{createUserModal.role === 'admin' ? 'WORKSPACE ADMIN' : 'FREELANCE TEAM'}</p>
-                            <h2 id="create-user-title">{createUserModal.mode === 'invite' ? 'Generate invite link' : createUserModal.role === 'admin' ? 'Create admin' : 'Create editor'}</h2>
+                            <p className="eyebrow">USER ONBOARDING</p>
+                            <h2 id="create-user-title">{createUserModal.mode === 'invite' ? 'Generate invite link' : `Create ${getRoleOption(createUserModal.role).shortLabel}`}</h2>
                         </div>
                         <button type="button" className="payout-close" aria-label="Close create account dialog" disabled={createUserModal.submitting} onClick={closeCreateUserModal}>×</button>
                     </div>
@@ -2148,14 +3196,11 @@ function AdminView({ onBusy, page, user, onUserUpdate, onNavigate }) {
                         <button type="button" className={createUserModal.mode === 'invite' ? 'active' : ''} disabled={createUserModal.submitting} onClick={() => setCreateUserModal((prev) => prev ? { ...prev, mode: 'invite', error: '', generatedLink: '' } : prev)}>Invite link</button>
                         <button type="button" className={createUserModal.mode === 'direct' ? 'active' : ''} disabled={createUserModal.submitting} onClick={() => setCreateUserModal((prev) => prev ? { ...prev, mode: 'direct', error: '', generatedLink: '' } : prev)}>Create directly</button>
                     </div>
-                    <div className="role-selector create-user-role-tabs" aria-label="Account role">
-                        <button type="button" className={createUserModal.role === 'admin' ? 'active' : ''} disabled={createUserModal.submitting} onClick={() => setCreateUserModal((prev) => prev ? { ...prev, role: 'admin', error: '', generatedLink: '' } : prev)}><span>♙</span> Admin</button>
-                        <button type="button" className={createUserModal.role === 'editor' ? 'active' : ''} disabled={createUserModal.submitting} onClick={() => setCreateUserModal((prev) => prev ? { ...prev, role: 'editor', error: '', generatedLink: '' } : prev)}><span>▶</span> Editor</button>
-                    </div>
+                    <RoleSelectorGrid value={createUserModal.role} onChange={(nextRole) => setCreateUserModal((prev) => prev ? { ...prev, role: nextRole, error: '', generatedLink: '' } : prev)} disabled={createUserModal.submitting} className="create-user-role-tabs" ariaLabel="Account role" />
                     {createUserModal.generatedLink ? (
                         <div className="invite-link-result">
                             <div className="login-notice" role="status">
-                                ✓ Welcome invite link generated for <strong>{createUserModal.email}</strong> ({createUserModal.role === 'admin' ? 'Admin' : createUserModal.roleType}){createUserModal.emailSent ? ' and sent with a welcome email!' : '.'}
+                                ✓ Welcome invite link generated for <strong>{createUserModal.email}</strong> ({roleLabel(createUserModal.role, createUserModal.role === 'editor' ? createUserModal.roleType : undefined)}){createUserModal.emailSent ? ' and sent with a welcome email!' : '.'}
                             </div>
                             {createUserModal.emailError && <div className="alert">Email warning: {createUserModal.emailError} — copy and share the invite link manually below.</div>}
                             <label className="payout-field">Shareable invite link (valid 7 days)
@@ -2183,6 +3228,24 @@ function AdminView({ onBusy, page, user, onUserUpdate, onNavigate }) {
                                 <label className="payout-field">Phone / WhatsApp (optional)
                                     <input type="tel" placeholder="919876543210" value={createUserModal.phone} onChange={(e) => setCreateUserModal((prev) => prev ? { ...prev, phone: e.target.value } : prev)} />
                                 </label>
+                            )}
+                            {createUserModal.role === 'client' && (
+                                <>
+                                    <label className="payout-field">Assign Project Manager (optional)
+                                        <select className="manager-assign-select" value={createUserModal.assignedManager || ''} onChange={(e) => setCreateUserModal((prev) => prev ? { ...prev, assignedManager: e.target.value } : prev)}>
+                                            <option value="">Unassigned (assign later)</option>
+                                            {managers.map((mgr) => (
+                                                <option key={mgr._id} value={mgr._id}>{mgr.name}{mgr.active ? '' : ' (Inactive)'}</option>
+                                            ))}
+                                        </select>
+                                    </label>
+                                    {createUserModal.mode === 'direct' && (
+                                        <label className="payout-field">Videos per month (optional)
+                                            <input type="number" min="0" placeholder="e.g. 12" value={createUserModal.monthlyVideoTarget || ''} onChange={(e) => setCreateUserModal((prev) => prev ? { ...prev, monthlyVideoTarget: e.target.value } : prev)} />
+                                            <small>Appears in Project Manager&apos;s Projects page to track sent &amp; balance counts.</small>
+                                        </label>
+                                    )}
+                                </>
                             )}
                             {createUserModal.role === 'editor' && (
                                 <div className="role-type-field">
@@ -2223,13 +3286,2279 @@ function AdminView({ onBusy, page, user, onUserUpdate, onNavigate }) {
                             <div className="payout-dialog-actions">
                                 <button type="button" className="secondary" disabled={createUserModal.submitting} onClick={closeCreateUserModal}>Cancel</button>
                                 <button type="submit" className="primary" disabled={createUserModal.submitting}>
-                                    {createUserModal.submitting ? 'Generating…' : createUserModal.mode === 'invite' ? 'Generate invite link →' : createUserModal.role === 'admin' ? 'Create admin →' : 'Create editor →'}
+                                    {createUserModal.submitting ? 'Generating…' : createUserModal.mode === 'invite' ? 'Generate invite link →' : `Create ${getRoleOption(createUserModal.role).shortLabel} →`}
                                 </button>
                             </div>
                         </form>
                     )}
                 </section>
             </div>
+        )}
+        {editingManager && (
+            <div className="payout-overlay" onMouseDown={(e) => { if (e.target === e.currentTarget && !editingManager.saving) setEditingManager(null); }}>
+                <section className="payout-dialog" role="dialog" aria-modal="true" aria-labelledby="edit-manager-title">
+                    <div className="payout-dialog-heading">
+                        <div>
+                            <p className="eyebrow">MANAGER DETAILS</p>
+                            <h2 id="edit-manager-title">Edit manager</h2>
+                        </div>
+                        <button type="button" className="payout-close" disabled={editingManager.saving} onClick={() => setEditingManager(null)}>×</button>
+                    </div>
+                    <form onSubmit={saveEditedManager}>
+                        {editingManager.error && <div className="alert">{editingManager.error}</div>}
+                        <label className="payout-field">Manager name
+                            <input required value={editingManager.name} onChange={(e) => setEditingManager((prev) => prev ? { ...prev, name: e.target.value } : prev)} />
+                        </label>
+                        <label className="payout-field">Login email (for Email OTP)
+                            <input type="email" required value={editingManager.email} onChange={(e) => setEditingManager((prev) => prev ? { ...prev, email: e.target.value } : prev)} />
+                        </label>
+                        <label className="payout-field">Phone / WhatsApp (optional)
+                            <input type="tel" placeholder="919876543210" value={editingManager.phone} onChange={(e) => setEditingManager((prev) => prev ? { ...prev, phone: e.target.value } : prev)} />
+                        </label>
+                        <div className="payout-dialog-actions">
+                            <button type="button" className="secondary" disabled={editingManager.saving} onClick={() => setEditingManager(null)}>Cancel</button>
+                            <button type="submit" className="primary" disabled={editingManager.saving}>{editingManager.saving ? 'Saving…' : 'Save changes ✓'}</button>
+                        </div>
+                    </form>
+                </section>
+            </div>
+        )}
+    </>;
+}
+
+function PmInvoicesSection() {
+    const getDefaultDates = (monthVal, dayVal) => {
+        const ym = /^\d{4}-(0[1-9]|1[0-2])$/.test(String(monthVal || '')) ? monthVal : new Date(Date.now() + 330 * 60 * 1000).toISOString().slice(0, 7);
+        const [y, m] = ym.split('-').map(Number);
+        const maxDay = new Date(Date.UTC(y, m, 0)).getUTCDate();
+        const endD = Math.max(1, Math.min(maxDay, Number(dayVal || 25) || 25));
+        return {
+            monthKey: ym,
+            start: `${ym}-01`,
+            end: `${ym}-${String(endD).padStart(2, '0')}`
+        };
+    };
+
+    const initialIstMonth = new Date(Date.now() + 330 * 60 * 1000).toISOString().slice(0, 7);
+    const [invoices, setInvoices] = useState([]);
+    const [clients, setClients] = useState([]);
+    const [selectedClientId, setSelectedClientId] = useState('');
+    const [billingCfg, setBillingCfg] = useState({
+        billingDay: 25,
+        ratePerVideo: 0,
+        manualVideoCount: '',
+        autoSendInvoice: true,
+        billingCountMode: 'completed'
+    });
+    const [genForm, setGenForm] = useState(() => {
+        const d = getDefaultDates(initialIstMonth, 25);
+        return {
+            monthKey: d.monthKey,
+            periodStart: d.start,
+            periodEnd: d.end,
+            videoCount: '',
+            ratePerVideo: '',
+            taxPercent: '0',
+            invoiceNumber: '',
+            notes: ''
+        };
+    });
+    const [preview, setPreview] = useState(null);
+    const [previewModalInvoice, setPreviewModalInvoice] = useState(null);
+    const [sampleTemplate, setSampleTemplate] = useState(null);
+    const [uploadingSample, setUploadingSample] = useState(false);
+    const [pdfPreviewUrl, setPdfPreviewUrl] = useState('');
+    const [loadingPdfPreview, setLoadingPdfPreview] = useState(false);
+    const [customValues, setCustomValues] = useState({});
+    const [loading, setLoading] = useState(true);
+    const [savingCfg, setSavingCfg] = useState(false);
+    const [submittingInv, setSubmittingInv] = useState(false);
+    const [runningAuto, setRunningAuto] = useState(false);
+    const [sendingId, setSendingId] = useState('');
+    const [notice, setNotice] = useState('');
+    const [error, setError] = useState('');
+
+    const syncClientInputs = (clientDoc) => {
+        if (!clientDoc) return;
+        const bDay = Number(clientDoc.billingDay || 25);
+        setBillingCfg({
+            billingDay: bDay,
+            ratePerVideo: Number(clientDoc.ratePerVideo || 0),
+            manualVideoCount: clientDoc.manualVideoCount !== null && clientDoc.manualVideoCount !== undefined ? String(clientDoc.manualVideoCount) : '',
+            autoSendInvoice: clientDoc.autoSendInvoice !== false,
+            billingCountMode: clientDoc.billingCountMode || 'completed'
+        });
+        setGenForm((prev) => {
+            const dates = getDefaultDates(prev.monthKey || initialIstMonth, bDay);
+            return {
+                ...prev,
+                periodStart: dates.start,
+                periodEnd: dates.end,
+                videoCount: clientDoc.manualVideoCount !== null && clientDoc.manualVideoCount !== undefined ? String(clientDoc.manualVideoCount) : '',
+                ratePerVideo: String(clientDoc.ratePerVideo || 0)
+            };
+        });
+    };
+
+    const loadInvoices = async () => {
+        setLoading(true);
+        try {
+            const [data, tplData] = await Promise.all([
+                api('/api/pm/invoices'),
+                api('/api/pm/invoice-template').catch(() => ({ template: null }))
+            ]);
+            const listClients = data.clients || [];
+            setInvoices(data.invoices || []);
+            setClients(listClients);
+            setSampleTemplate(tplData?.template || null);
+            if (!selectedClientId && listClients.length > 0) {
+                setSelectedClientId(listClients[0]._id);
+                syncClientInputs(listClients[0]);
+            } else if (selectedClientId) {
+                const current = listClients.find((c) => String(c._id) === String(selectedClientId));
+                if (current) syncClientInputs(current);
+            }
+            setError('');
+        } catch (e) {
+            setError(e.message);
+        } finally {
+            setLoading(false);
+        }
+    };
+
+    useEffect(() => {
+        loadInvoices();
+    }, []);
+
+    useEffect(() => {
+        if (!sampleTemplate || !selectedClientId) {
+            setPdfPreviewUrl((prev) => { if (prev) URL.revokeObjectURL(prev); return ''; });
+            return;
+        }
+        let cancelled = false;
+        const timer = window.setTimeout(async () => {
+            setLoadingPdfPreview(true);
+            try {
+                const startIso = genForm.periodStart ? `${genForm.periodStart}T00:00:00+05:30` : undefined;
+                const endIso = genForm.periodEnd ? `${genForm.periodEnd}T23:59:59+05:30` : undefined;
+                const blob = await apiBlob('/api/pm/invoices/preview-pdf', {
+                    method: 'POST',
+                    body: JSON.stringify({
+                        clientId: selectedClientId,
+                        monthKey: genForm.monthKey,
+                        billingDay: Number(billingCfg.billingDay || 25),
+                        periodStart: startIso,
+                        periodEnd: endIso,
+                        ...(genForm.videoCount !== '' ? { videoCount: Number(genForm.videoCount) } : {}),
+                        ...(genForm.ratePerVideo !== '' ? { ratePerVideo: Number(genForm.ratePerVideo) } : {}),
+                        taxPercent: Number(genForm.taxPercent || 0),
+                        countMode: billingCfg.billingCountMode || 'completed',
+                        invoiceNumber: genForm.invoiceNumber.trim() || undefined,
+                        notes: genForm.notes.trim(),
+                        customValues
+                    })
+                });
+                if (cancelled) return;
+                const nextUrl = URL.createObjectURL(blob);
+                setPdfPreviewUrl((prev) => { if (prev) URL.revokeObjectURL(prev); return nextUrl; });
+            } catch (e) {
+                if (!cancelled) setError(e.message);
+            } finally {
+                if (!cancelled) setLoadingPdfPreview(false);
+            }
+        }, 220);
+        return () => {
+            cancelled = true;
+            window.clearTimeout(timer);
+        };
+    }, [sampleTemplate?._id, selectedClientId, genForm.monthKey, genForm.periodStart, genForm.periodEnd, genForm.videoCount, genForm.ratePerVideo, genForm.taxPercent, genForm.invoiceNumber, genForm.notes, billingCfg.billingCountMode, customValues]);
+
+    useEffect(() => () => {
+        setPdfPreviewUrl((prev) => { if (prev) URL.revokeObjectURL(prev); return ''; });
+    }, []);
+
+    const uploadSamplePdf = async (file) => {
+        if (!file) return;
+        setUploadingSample(true);
+        setError('');
+        setNotice('');
+        try {
+            const fd = new FormData();
+            fd.append('samplePdf', file);
+            const res = await api('/api/pm/invoice-template', { method: 'POST', body: fd });
+            setSampleTemplate(res.template || null);
+            const detectedCount = res.template?.detectedPlaceholders?.length || 0;
+            setNotice(detectedCount > 0
+                ? `Uploaded "${res.template.name}" (${detectedCount} bracket field${detectedCount === 1 ? '' : 's'} detected: ${res.template.detectedPlaceholders.join(', ')}).`
+                : `Uploaded "${res.template?.name || 'sample invoice'}" PDF. No [bracket] placeholders detected — check brackets like [Number of Videos].`);
+        } catch (e) {
+            setError(e.message);
+        } finally {
+            setUploadingSample(false);
+        }
+    };
+
+    const removeSamplePdf = async () => {
+        setUploadingSample(true);
+        setError('');
+        try {
+            await api('/api/pm/invoice-template', { method: 'DELETE' });
+            setSampleTemplate(null);
+            setCustomValues({});
+            setNotice('Sample invoice PDF removed. Using default invoice layout.');
+        } catch (e) {
+            setError(e.message);
+        } finally {
+            setUploadingSample(false);
+        }
+    };
+
+    const downloadInvoicePdf = async (inv, openInTab = false) => {
+        try {
+            const blob = await apiBlob(`/api/pm/invoices/${inv._id}/pdf?download=${openInTab ? '0' : '1'}`);
+            const url = URL.createObjectURL(blob);
+            if (openInTab) {
+                window.open(url, '_blank', 'noopener');
+            } else {
+                const a = document.createElement('a');
+                a.href = url;
+                a.download = `Invoice-${inv.invoiceNumber}.pdf`;
+                document.body.appendChild(a);
+                a.click();
+                a.remove();
+            }
+            window.setTimeout(() => URL.revokeObjectURL(url), 15000);
+        } catch (e) {
+            setError(e.message);
+        }
+    };
+
+    const fetchPreview = async (cid = selectedClientId, customForm = genForm, cfg = billingCfg) => {
+        if (!cid) { setPreview(null); return; }
+        try {
+            const startIso = customForm.periodStart ? `${customForm.periodStart}T00:00:00+05:30` : undefined;
+            const endIso = customForm.periodEnd ? `${customForm.periodEnd}T23:59:59+05:30` : undefined;
+            const res = await api('/api/pm/invoices/preview', {
+                method: 'POST',
+                body: JSON.stringify({
+                    clientId: cid,
+                    monthKey: customForm.monthKey,
+                    billingDay: Number(cfg.billingDay || 25),
+                    periodStart: startIso,
+                    periodEnd: endIso,
+                    ...(customForm.videoCount !== '' ? { videoCount: Number(customForm.videoCount) } : {}),
+                    ...(customForm.ratePerVideo !== '' ? { ratePerVideo: Number(customForm.ratePerVideo) } : {}),
+                    taxPercent: Number(customForm.taxPercent || 0),
+                    countMode: cfg.billingCountMode || 'completed'
+                })
+            });
+            setPreview(res);
+            setError('');
+        } catch (e) {
+            setError(e.message);
+        }
+    };
+
+    useEffect(() => {
+        if (selectedClientId) fetchPreview(selectedClientId, genForm, billingCfg);
+    }, [selectedClientId, genForm.monthKey, genForm.periodStart, genForm.periodEnd, genForm.videoCount, genForm.ratePerVideo, genForm.taxPercent, billingCfg.billingCountMode]);
+
+    const handleSelectClient = (cid) => {
+        setSelectedClientId(cid);
+        const found = clients.find((c) => String(c._id) === String(cid));
+        if (found) syncClientInputs(found);
+    };
+
+    const saveClientBilling = async (event) => {
+        event.preventDefault();
+        if (!selectedClientId || savingCfg) return;
+        setSavingCfg(true);
+        setError('');
+        setNotice('');
+        try {
+            const updated = await api(`/api/pm/clients/${selectedClientId}/billing`, {
+                method: 'PATCH',
+                body: JSON.stringify({
+                    billingDay: Number(billingCfg.billingDay || 25),
+                    ratePerVideo: Number(billingCfg.ratePerVideo || 0),
+                    manualVideoCount: billingCfg.manualVideoCount === '' ? null : Number(billingCfg.manualVideoCount),
+                    autoSendInvoice: Boolean(billingCfg.autoSendInvoice),
+                    billingCountMode: billingCfg.billingCountMode
+                })
+            });
+            setClients((prev) => prev.map((c) => c._id === updated._id ? updated : c));
+            syncClientInputs(updated);
+            setNotice(`Saved billing rules for ${updated.name}: ₹${updated.ratePerVideo}/video, auto-send on day ${updated.billingDay} (${updated.autoSendInvoice ? 'ON' : 'OFF'}).`);
+        } catch (e) {
+            setError(e.message);
+        } finally {
+            setSavingCfg(false);
+        }
+    };
+
+    const generateInvoice = async (sendEmailNow) => {
+        if (!selectedClientId || submittingInv) return;
+        setSubmittingInv(true);
+        setError('');
+        setNotice('');
+        try {
+            const startIso = genForm.periodStart ? `${genForm.periodStart}T00:00:00+05:30` : undefined;
+            const endIso = genForm.periodEnd ? `${genForm.periodEnd}T23:59:59+05:30` : undefined;
+            const data = await api('/api/pm/invoices', {
+                method: 'POST',
+                body: JSON.stringify({
+                    clientId: selectedClientId,
+                    monthKey: genForm.monthKey,
+                    billingDay: Number(billingCfg.billingDay || 25),
+                    periodStart: startIso,
+                    periodEnd: endIso,
+                    ...(genForm.videoCount !== '' ? { videoCount: Number(genForm.videoCount) } : {}),
+                    ...(genForm.ratePerVideo !== '' ? { ratePerVideo: Number(genForm.ratePerVideo) } : {}),
+                    taxPercent: Number(genForm.taxPercent || 0),
+                    invoiceNumber: genForm.invoiceNumber.trim() || undefined,
+                    notes: genForm.notes.trim(),
+                    countMode: billingCfg.billingCountMode,
+                    customValues,
+                    sendEmailNow
+                })
+            });
+            setInvoices((prev) => [data.invoice, ...prev]);
+            setGenForm((prev) => ({ ...prev, invoiceNumber: '' }));
+            if (sendEmailNow) {
+                setNotice(data.emailSent
+                    ? `Invoice ${data.invoice.invoiceNumber} generated & sent${data.templateUsed ? ' with filled Sample PDF attached' : ''} to ${data.invoice.clientEmail}!`
+                    : `Invoice ${data.invoice.invoiceNumber} saved, but email failed (${data.emailError || 'check SMTP'}).`);
+            } else {
+                setNotice(`Invoice ${data.invoice.invoiceNumber} saved as Draft.`);
+            }
+        } catch (e) {
+            setError(e.message);
+        } finally {
+            setSubmittingInv(false);
+        }
+    };
+
+    const resendInvoice = async (inv) => {
+        setSendingId(inv._id);
+        setError('');
+        setNotice('');
+        try {
+            const res = await api(`/api/pm/invoices/${inv._id}/send`, { method: 'POST', body: '{}' });
+            setInvoices((prev) => prev.map((x) => x._id === res.invoice._id ? res.invoice : x));
+            setNotice(res.emailSent
+                ? `Invoice ${res.invoice.invoiceNumber} emailed to ${res.invoice.clientEmail}!`
+                : `Email failed (${res.emailError || 'check SMTP'}).`);
+        } catch (e) {
+            setError(e.message);
+        } finally {
+            setSendingId('');
+        }
+    };
+
+    const markInvoiceStatus = async (inv, status) => {
+        try {
+            const updated = await api(`/api/pm/invoices/${inv._id}/status`, {
+                method: 'PATCH',
+                body: JSON.stringify({ status })
+            });
+            setInvoices((prev) => prev.map((x) => x._id === updated._id ? updated : x));
+        } catch (e) {
+            setError(e.message);
+        }
+    };
+
+    const runAutoCheckNow = async () => {
+        if (runningAuto) return;
+        setRunningAuto(true);
+        setError('');
+        setNotice('');
+        try {
+            const res = await api('/api/pm/invoices/run-auto', { method: 'POST', body: '{}' });
+            await loadInvoices();
+            const sentCount = (res.results || []).filter((r) => r.emailSent).length;
+            setNotice(`Auto-billing check for ${res.monthKey} (day ${res.billingDay}): ${res.processed} matching client(s), ${sentCount} invoice(s) sent.`);
+        } catch (e) {
+            setError(e.message);
+        } finally {
+            setRunningAuto(false);
+        }
+    };
+
+    const activePreview = previewModalInvoice || preview;
+
+    return <>
+        <Header
+            title="Invoices"
+            subtitle="Set per-video charges, billing day (auto-send on e.g. 25th), and generate or email monthly client invoices."
+            action={
+                <button type="button" className="secondary" disabled={runningAuto} onClick={runAutoCheckNow}>
+                    {runningAuto ? 'Running…' : '⚡ Run Auto-Billing Check'}
+                </button>
+            }
+        />
+        {error && <div className="alert page-alert">{error}</div>}
+        {notice && <div className="login-notice page-alert admin-notice-banner" role="status"><span>✓ {notice}</span><button type="button" className="notice-dismiss" aria-label="Dismiss notice" onClick={() => setNotice('')}>×</button></div>}
+        {loading && clients.length === 0 ? (
+            <div className="empty">Loading invoice studio…</div>
+        ) : clients.length === 0 ? (
+            <div className="empty wallet-empty-card">
+                <strong>No Client accounts yet</strong>
+                <p>When Admin creates Client accounts, you can configure per-video pricing and generate monthly invoices here.</p>
+            </div>
+        ) : (
+            <>
+            <section className="invoice-template-bar">
+                <div className="invoice-template-info">
+                    <p className="eyebrow">SAMPLE INVOICE TEMPLATE (PDF)</p>
+                    {sampleTemplate ? (
+                        <>
+                            <strong>📄 {sampleTemplate.name} ({sampleTemplate.pageCount || 1} page{sampleTemplate.pageCount === 1 ? '' : 's'})</strong>
+                            <small>
+                                {(sampleTemplate.detectedPlaceholders || []).length > 0
+                                    ? `Auto-filling placeholders: ${sampleTemplate.detectedPlaceholders.join(', ')}`
+                                    : 'PDF attached — put labels in [brackets] (e.g. [Number of Videos], [Total Amount]) so values auto-replace.'}
+                            </small>
+                        </>
+                    ) : (
+                        <>
+                            <strong>Upload your Sample Invoice PDF</strong>
+                            <small>Put fields like [Number of Videos], [Client Name], [Rate Per Video], [Total Amount] inside brackets — monthly count &amp; entered details auto-fill and email as PDF.</small>
+                        </>
+                    )}
+                </div>
+                <div className="invoice-template-actions">
+                    <label className={sampleTemplate ? 'secondary compact invoice-upload-label' : 'primary compact invoice-upload-label'}>
+                        {uploadingSample ? 'Uploading…' : sampleTemplate ? 'Replace Sample PDF' : '↑ Upload Sample Invoice (PDF)'}
+                        <input
+                            type="file"
+                            accept="application/pdf,.pdf"
+                            disabled={uploadingSample}
+                            onChange={(e) => {
+                                const file = e.target.files?.[0];
+                                e.target.value = '';
+                                if (file) uploadSamplePdf(file);
+                            }}
+                        />
+                    </label>
+                    {sampleTemplate && (
+                        <button type="button" className="secondary compact payout-delete" disabled={uploadingSample} onClick={removeSamplePdf}>Remove</button>
+                    )}
+                </div>
+            </section>
+            <div className="invoice-studio-grid">
+                <div className="invoice-controls-col">
+                    <form className="settings-card invoice-config-card" onSubmit={saveClientBilling}>
+                        <div className="settings-heading">
+                            <div className="avatar">1</div>
+                            <div>
+                                <p className="eyebrow">CLIENT BILLING RULES</p>
+                                <h2>Rate, manual count &amp; auto-send day</h2>
+                            </div>
+                        </div>
+                        <label>Select Client
+                            <select className="manager-assign-select" value={selectedClientId} onChange={(e) => handleSelectClient(e.target.value)}>
+                                {clients.map((c) => (
+                                    <option key={c._id} value={c._id}>
+                                        {c.name} ({c.email}) · ₹{c.ratePerVideo || 0}/vid · Day {c.billingDay || 25}
+                                    </option>
+                                ))}
+                            </select>
+                        </label>
+                        <div className="form-grid">
+                            <label>Per-video charge (₹)
+                                <input type="number" min="0" step="1" value={billingCfg.ratePerVideo} onChange={(e) => {
+                                    const val = e.target.value;
+                                    setBillingCfg((prev) => ({ ...prev, ratePerVideo: val }));
+                                    setGenForm((prev) => ({ ...prev, ratePerVideo: val }));
+                                }} />
+                            </label>
+                            <label>Manual video count (optional)
+                                <input type="number" min="0" step="1" placeholder="Auto from editors" value={billingCfg.manualVideoCount} onChange={(e) => {
+                                    const val = e.target.value;
+                                    setBillingCfg((prev) => ({ ...prev, manualVideoCount: val }));
+                                    setGenForm((prev) => ({ ...prev, videoCount: val }));
+                                }} />
+                            </label>
+                            <label>Auto-send day of month (1–28)
+                                <input type="number" min="1" max="28" value={billingCfg.billingDay} onChange={(e) => {
+                                    const val = Math.max(1, Math.min(28, Number(e.target.value || 25)));
+                                    setBillingCfg((prev) => ({ ...prev, billingDay: val }));
+                                    setGenForm((prev) => {
+                                        const dates = getDefaultDates(prev.monthKey, val);
+                                        return { ...prev, periodStart: dates.start, periodEnd: dates.end };
+                                    });
+                                }} />
+                            </label>
+                            <label>Video count mode
+                                <select className="manager-assign-select" value={billingCfg.billingCountMode} onChange={(e) => setBillingCfg((prev) => ({ ...prev, billingCountMode: e.target.value }))}>
+                                    <option value="delivered">Delivered + Completed videos</option>
+                                    <option value="completed">Completed (Client approved) only</option>
+                                </select>
+                            </label>
+                        </div>
+                        <label className="invoice-checkbox-row">
+                            <input type="checkbox" checked={billingCfg.autoSendInvoice} onChange={(e) => setBillingCfg((prev) => ({ ...prev, autoSendInvoice: e.target.checked }))} />
+                            <span>Automatically calculate &amp; email monthly invoice on day {billingCfg.billingDay} (9:00 AM IST)</span>
+                        </label>
+                        <button type="submit" className="secondary" disabled={savingCfg}>{savingCfg ? 'Saving…' : 'Save client billing settings ✓'}</button>
+                    </form>
+
+                    <div className="settings-card invoice-config-card">
+                        <div className="settings-heading">
+                            <div className="avatar">2</div>
+                            <div>
+                                <p className="eyebrow">GENERATE INVOICE</p>
+                                <h2>Period, counts &amp; send email</h2>
+                            </div>
+                        </div>
+                        <div className="form-grid">
+                            <label>Billing month
+                                <input type="month" value={genForm.monthKey} onChange={(e) => {
+                                    const ym = e.target.value;
+                                    const dates = getDefaultDates(ym, billingCfg.billingDay);
+                                    setGenForm((prev) => ({ ...prev, monthKey: dates.monthKey, periodStart: dates.start, periodEnd: dates.end }));
+                                }} />
+                            </label>
+                            <label>Invoice number (optional)
+                                <input placeholder="Auto e.g. INV-202612-001" value={genForm.invoiceNumber} onChange={(e) => setGenForm((prev) => ({ ...prev, invoiceNumber: e.target.value }))} />
+                            </label>
+                            <label>From date
+                                <input type="date" value={genForm.periodStart} onChange={(e) => setGenForm((prev) => ({ ...prev, periodStart: e.target.value }))} />
+                            </label>
+                            <label>To date
+                                <input type="date" value={genForm.periodEnd} onChange={(e) => setGenForm((prev) => ({ ...prev, periodEnd: e.target.value }))} />
+                            </label>
+                            <label>Videos count (auto: {preview?.autoCalculatedCount ?? 0})
+                                <input type="number" min="0" placeholder={String(preview?.autoCalculatedCount ?? 0)} value={genForm.videoCount} onChange={(e) => setGenForm((prev) => ({ ...prev, videoCount: e.target.value }))} />
+                            </label>
+                            <label>Per-video rate (₹)
+                                <input type="number" min="0" value={genForm.ratePerVideo} onChange={(e) => setGenForm((prev) => ({ ...prev, ratePerVideo: e.target.value }))} />
+                            </label>
+                            <label>Tax % (optional)
+                                <input type="number" min="0" max="100" step="0.5" value={genForm.taxPercent} onChange={(e) => setGenForm((prev) => ({ ...prev, taxPercent: e.target.value }))} />
+                            </label>
+                        </div>
+                        <label>Invoice notes (optional)
+                            <textarea rows="2" placeholder="Payment instructions, UPI ID, or custom invoice note..." value={genForm.notes} onChange={(e) => setGenForm((prev) => ({ ...prev, notes: e.target.value }))} />
+                        </label>
+                        {(sampleTemplate?.customPlaceholders || []).length > 0 && (
+                            <div className="invoice-custom-fields">
+                                <small className="invoice-custom-heading">Extra fields detected in your Sample PDF</small>
+                                <div className="form-grid">
+                                    {sampleTemplate.customPlaceholders.map((fieldKey) => (
+                                        <label key={fieldKey}>{fieldKey}
+                                            <input
+                                                placeholder={`Enter ${fieldKey.replace(/^[\[\{\(]+|[\]\}\)]+$/g, '')}`}
+                                                value={customValues[fieldKey] || ''}
+                                                onChange={(e) => setCustomValues((prev) => ({ ...prev, [fieldKey]: e.target.value }))}
+                                            />
+                                        </label>
+                                    ))}
+                                </div>
+                            </div>
+                        )}
+                        <div className="settings-actions">
+                            <button type="button" className="secondary" disabled={submittingInv} onClick={() => generateInvoice(false)}>Save Draft</button>
+                            <button type="button" className="primary" disabled={submittingInv} onClick={() => generateInvoice(true)}>
+                                {submittingInv ? 'Generating…' : 'Generate & Email Client →'}
+                            </button>
+                        </div>
+                    </div>
+                </div>
+
+                <aside className="invoice-preview-col">
+                    {sampleTemplate ? (
+                        <div className="invoice-preview-paper invoice-pdf-preview-card">
+                            <div className="invoice-paper-head">
+                                <div>
+                                    <p className="eyebrow">FILLED SAMPLE PDF PREVIEW</p>
+                                    <strong>{sampleTemplate.name}</strong>
+                                </div>
+                                <div className="invoice-paper-meta">
+                                    <span>{preview?.videoCount ?? 0} video(s)</span>
+                                    <small>{money(preview?.totalAmount || 0)}</small>
+                                </div>
+                            </div>
+                            {pdfPreviewUrl ? (
+                                <iframe className="invoice-pdf-frame" src={`${pdfPreviewUrl}#toolbar=0&navpanes=0`} title="Live filled sample invoice PDF preview" />
+                            ) : (
+                                <div className="empty">{loadingPdfPreview ? 'Rendering filled PDF preview…' : 'Preparing PDF preview…'}</div>
+                            )}
+                            <div className="invoice-paper-actions">
+                                {pdfPreviewUrl && (
+                                    <a className="secondary compact" href={pdfPreviewUrl} download={`Invoice-${genForm.invoiceNumber || 'Draft'}.pdf`} style={{ textDecoration: 'none' }}>⬇ Download Draft PDF</a>
+                                )}
+                                <small>{loadingPdfPreview ? 'Updating PDF with latest edits…' : 'Client receives this exact filled PDF when emailed.'}</small>
+                            </div>
+                        </div>
+                    ) : (
+                    <div className="invoice-preview-paper">
+                        <div className="invoice-paper-head">
+                            <div>
+                                <BrandLogo compact />
+                                <small className="invoice-paper-sub">Monthly Video Editing Invoice</small>
+                            </div>
+                            <div className="invoice-paper-meta">
+                                <strong>INVOICE</strong>
+                                <span>{genForm.invoiceNumber || 'AUTO-NUMBER'}</span>
+                                <small>{genForm.periodStart} → {genForm.periodEnd}</small>
+                            </div>
+                        </div>
+
+                        <div className="invoice-billed-box">
+                            <div>
+                                <small>BILLED TO</small>
+                                <strong>{preview?.clientName || 'Client'}</strong>
+                                <p>{preview?.clientEmail || ''}</p>
+                            </div>
+                            <div className="invoice-summary-pills">
+                                <span>{preview?.videoCount ?? 0} video(s)</span>
+                                <span>{Number(preview?.ratePerVideo || 0) > 0 ? `${money(preview.ratePerVideo)} / video` : 'Per-project pricing'}</span>
+                            </div>
+                        </div>
+
+                        <div className="invoice-items-table">
+                            <table>
+                                <thead><tr><th>Video / Project</th><th>Editor</th><th>Status</th><th>Amount</th></tr></thead>
+                                <tbody>
+                                    {(!preview?.items || preview.items.length === 0) ? (
+                                        <tr><td colSpan="3">Monthly video editing ({preview?.videoCount ?? 0} video(s))</td><td>{money(preview?.subtotal || 0)}</td></tr>
+                                    ) : preview.items.map((it, idx) => (
+                                        <tr key={it.projectId || idx}>
+                                            <td>{idx + 1}. {it.name}</td>
+                                            <td>{it.editorName || '—'}</td>
+                                            <td>{statusLabel(it.status)}</td>
+                                            <td>{money(it.amount)}</td>
+                                        </tr>
+                                    ))}
+                                </tbody>
+                            </table>
+                        </div>
+
+                        <div className="invoice-totals-box">
+                            <div><span>Videos count</span><strong>{preview?.videoCount ?? 0}</strong></div>
+                            <div><span>Subtotal</span><strong>{money(preview?.subtotal || 0)}</strong></div>
+                            {Number(preview?.taxPercent || 0) > 0 && <div><span>Tax ({preview.taxPercent}%)</span><strong>{money((preview?.totalAmount || 0) - (preview?.subtotal || 0))}</strong></div>}
+                            <div className="invoice-grand-total"><span>Total Amount</span><strong>{money(preview?.totalAmount || 0)}</strong></div>
+                        </div>
+
+                        {genForm.notes && <p className="invoice-paper-notes"><strong>Notes:</strong> {genForm.notes}</p>}
+
+                        <div className="invoice-paper-actions">
+                            <button type="button" className="secondary compact" onClick={() => window.print()}>🖨 Print / Save PDF</button>
+                            <small>Upload your Sample PDF above to auto-fill it with these details.</small>
+                        </div>
+                    </div>
+                    )}
+                </aside>
+            </div>
+            </>
+        )}
+
+        <section className="admin-accounts-panel">
+            <div className="admin-accounts-head">
+                <div>
+                    <p className="eyebrow">INVOICE HISTORY</p>
+                    <h2>Generated invoices ({invoices.length})</h2>
+                </div>
+            </div>
+            <div className="table-card">
+                <table>
+                    <thead><tr><th>Invoice #</th><th>Client</th><th>Period</th><th>Videos</th><th>Rate / Video</th><th>Total</th><th>Status</th><th>Actions</th></tr></thead>
+                    <tbody>
+                        {invoices.length === 0 ? (
+                            <tr><td colSpan="8" className="table-empty-cell">No invoices generated yet. Use the Invoice Generator above or Auto-Billing Check.</td></tr>
+                        ) : invoices.map((inv) => (
+                            <tr key={inv._id}>
+                                <td><strong>{inv.invoiceNumber}</strong><small>{inv.autoGenerated ? '⚡ Auto-sent' : 'Manual'}</small></td>
+                                <td><strong>{inv.clientName}</strong><small>{inv.clientEmail}</small></td>
+                                <td>{formatDeadline(inv.periodStart).split(',')[0]} – {formatDeadline(inv.periodEnd).split(',')[0]}</td>
+                                <td>{inv.videoCount}</td>
+                                <td>{inv.ratePerVideo > 0 ? money(inv.ratePerVideo) : 'Per project'}</td>
+                                <td><strong>{money(inv.totalAmount)}</strong></td>
+                                <td><span className={`status ${inv.status === 'Paid' ? 'completed' : inv.status === 'Sent' ? 'admin-approved' : 'submitted'}`}>{inv.status}</span></td>
+                                <td>
+                                    <div className="table-actions">
+                                        <button type="button" className="secondary compact" onClick={() => setPreviewModalInvoice(inv)}>View</button>
+                                        {sampleTemplate && (
+                                            <button type="button" className="secondary compact" onClick={() => downloadInvoicePdf(inv, false)}>PDF</button>
+                                        )}
+                                        <button type="button" className="secondary compact" disabled={sendingId === inv._id} onClick={() => resendInvoice(inv)}>
+                                            {sendingId === inv._id ? 'Sending…' : inv.sentAt ? 'Resend' : 'Send Mail'}
+                                        </button>
+                                        {inv.status !== 'Paid' && (
+                                            <button type="button" className="primary compact" onClick={() => markInvoiceStatus(inv, 'Paid')}>Mark Paid</button>
+                                        )}
+                                    </div>
+                                </td>
+                            </tr>
+                        ))}
+                    </tbody>
+                </table>
+            </div>
+        </section>
+
+        {previewModalInvoice && (
+            <div className="payout-overlay" onMouseDown={(e) => { if (e.target === e.currentTarget) setPreviewModalInvoice(null); }}>
+                <section className="payout-dialog invoice-modal-dialog" role="dialog" aria-modal="true">
+                    <div className="payout-dialog-heading">
+                        <div>
+                            <p className="eyebrow">INVOICE RECEIPT</p>
+                            <h2>{previewModalInvoice.invoiceNumber} — {previewModalInvoice.clientName}</h2>
+                        </div>
+                        <button type="button" className="payout-close" onClick={() => setPreviewModalInvoice(null)}>×</button>
+                    </div>
+                    <div className="invoice-billed-box">
+                        <div>
+                            <small>CLIENT</small>
+                            <strong>{previewModalInvoice.clientName}</strong>
+                            <p>{previewModalInvoice.clientEmail}</p>
+                        </div>
+                        <div className="invoice-summary-pills">
+                            <span>{previewModalInvoice.videoCount} video(s)</span>
+                            <span>{money(previewModalInvoice.totalAmount)}</span>
+                        </div>
+                    </div>
+                    <div className="invoice-items-table">
+                        <table>
+                            <thead><tr><th>Video / Project</th><th>Editor</th><th>Status</th><th>Amount</th></tr></thead>
+                            <tbody>
+                                {(previewModalInvoice.items || []).map((it, idx) => (
+                                    <tr key={idx}>
+                                        <td>{idx + 1}. {it.name}</td>
+                                        <td>{it.editorName || '—'}</td>
+                                        <td>{statusLabel(it.status)}</td>
+                                        <td>{money(it.amount)}</td>
+                                    </tr>
+                                ))}
+                            </tbody>
+                        </table>
+                    </div>
+                    <div className="payout-dialog-actions">
+                        {sampleTemplate && (
+                            <button type="button" className="secondary" onClick={() => downloadInvoicePdf(previewModalInvoice, false)}>⬇ Download Sample PDF</button>
+                        )}
+                        <button type="button" className="secondary" onClick={() => window.print()}>🖨 Print</button>
+                        <button type="button" className="primary" onClick={() => setPreviewModalInvoice(null)}>Close</button>
+                    </div>
+                </section>
+            </div>
+        )}
+    </>;
+}
+
+function ProjectManagerView({ onBusy, page, user, onUserUpdate, onNavigate }) {
+    const [projects, setProjects] = useState([]);
+    const [submissions, setSubmissions] = useState([]);
+    const [clientReviews, setClientReviews] = useState([]);
+    const [editors, setEditors] = useState([]);
+    const [pmClients, setPmClients] = useState([]);
+    const [boardClients, setBoardClients] = useState([]);
+    const [editorSelections, setEditorSelections] = useState({});
+    const [clientSelections, setClientSelections] = useState({});
+    const [savingClientId, setSavingClientId] = useState(null);
+    const [savingEditorId, setSavingEditorId] = useState(null);
+    const [expandedAssignKey, setExpandedAssignKey] = useState('');
+    const [selectedBoardKey, setSelectedBoardKey] = useState('');
+    const [editingTargetId, setEditingTargetId] = useState('');
+    const [targetDraft, setTargetDraft] = useState('');
+    const [savingTargetId, setSavingTargetId] = useState('');
+    const [pmNotice, setPmNotice] = useState('');
+    const [dashboard, setDashboard] = useState(null);
+    const [showForm, setShowForm] = useState(false);
+    const [editingProjectId, setEditingProjectId] = useState(null);
+    const [form, setForm] = useState({ clientId: '', name: '', clientName: '', footageLink: '', referenceLink: '', amount: '', description: '', deadline: '' });
+    const [error, setError] = useState('');
+    const [selectedEditor, setSelectedEditor] = useState(null);
+    const [chatProject, setChatProject] = useState(null);
+    const [reworkTarget, setReworkTarget] = useState(null);
+    const [reworkComment, setReworkComment] = useState('');
+    const [reworkDeadline, setReworkDeadline] = useState('');
+    const [reworkSubmitting, setReworkSubmitting] = useState(false);
+    const [liveTime, setLiveTime] = useState(() => new Date().toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' }));
+    const failCountRef = useRef(0);
+
+    useEffect(() => {
+        const clock = window.setInterval(() => setLiveTime(new Date().toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit', second: '2-digit' })), 1000);
+        return () => window.clearInterval(clock);
+    }, []);
+
+    const load = async (silent = false) => {
+        try {
+            const [p, s, cr, ed, cls, allCls, dash] = await Promise.all([
+                api('/api/projects'),
+                api('/api/submissions'),
+                api('/api/admin/client-reviews'),
+                api('/api/admin/editors'),
+                api('/api/pm/clients'),
+                api('/api/pm/client-boards'),
+                api('/api/admin/dashboard')
+            ]);
+            failCountRef.current = 0;
+            setProjects(p);
+            setSubmissions(s);
+            setClientReviews(cr);
+            setEditors(ed);
+            setPmClients(cls);
+            setBoardClients(allCls);
+            const knownClients = allCls.length > 0 ? allCls : cls;
+            setEditorSelections((prev) => {
+                const next = { ...prev };
+                for (const c of knownClients) {
+                    if (savingClientId !== c._id && !next[c._id]) {
+                        next[c._id] = (c.assignedEditors || []).map((e) => String(e._id || e));
+                    }
+                }
+                return next;
+            });
+            setClientSelections((prev) => {
+                const next = { ...prev };
+                for (const edItem of ed) {
+                    if (savingEditorId !== edItem._id && !next[edItem._id]) {
+                        next[edItem._id] = cls
+                            .filter((c) => (c.assignedEditors || []).some((e) => String(e._id || e) === String(edItem._id)))
+                            .map((c) => String(c._id));
+                    }
+                }
+                return next;
+            });
+            setDashboard(dash);
+            setError('');
+        } catch (e) {
+            failCountRef.current += 1;
+            if (!silent || failCountRef.current >= 2) setError(e.message);
+        }
+    };
+    const loadRef = useRef(load);
+    loadRef.current = load;
+    useEffect(() => {
+        const timer = window.setInterval(() => loadRef.current(true), 5000);
+        return () => window.clearInterval(timer);
+    }, []);
+    useEffect(() => {
+        setError('');
+        loadRef.current(false);
+    }, [page]);
+
+    const saveProject = async (event) => {
+        event.preventDefault();
+        if (!editingProjectId) return;
+        onBusy(true);
+        try {
+            const payload = {
+                ...form,
+                amount: Number(form.amount),
+                deadline: new Date(form.deadline).toISOString()
+            };
+            await api(`/api/projects/${editingProjectId}`, { method: 'PATCH', body: JSON.stringify(payload) });
+            setShowForm(false);
+            setEditingProjectId(null);
+            setForm({ clientId: '', name: '', clientName: '', footageLink: '', referenceLink: '', amount: '', description: '', deadline: '' });
+            await load();
+        } catch (e) { setError(e.message); }
+        finally { onBusy(false); }
+    };
+
+    const editProject = (project) => {
+        setEditingProjectId(project._id);
+        setForm({
+            clientId: project.createdBy?._id || project.createdBy || '',
+            name: project.name || '',
+            clientName: project.clientName || '',
+            footageLink: project.footageLink || '',
+            referenceLink: project.referenceLink || '',
+            amount: String(project.amount || ''),
+            description: project.description || '',
+            deadline: toLocalDateTimeInput(project.deadline)
+        });
+        setShowForm(true);
+    };
+
+    const deleteProject = async (project) => {
+        if (!window.confirm(`Delete ${project.name}?`)) return;
+        onBusy(true);
+        try { await api(`/api/projects/${project._id}`, { method: 'DELETE', body: '{}' }); await load(); }
+        catch (e) { setError(e.message); }
+        finally { onBusy(false); }
+    };
+
+    const review = async (submission, action) => {
+        if (action === 'revision') {
+            setReworkComment('');
+            setReworkDeadline(toLocalDateTimeInput(submission.project?.deadline));
+            setReworkTarget(submission);
+            return;
+        }
+        try {
+            await api(`/api/submissions/${submission._id}/review`, { method: 'PATCH', body: JSON.stringify({ action }) });
+            await load();
+        } catch (e) { setError(e.message); }
+    };
+
+    const submitRework = async (event) => {
+        event.preventDefault();
+        if (!reworkTarget || !reworkComment.trim()) return;
+        setReworkSubmitting(true);
+        try {
+            await api(`/api/submissions/${reworkTarget._id}/review`, {
+                method: 'PATCH',
+                body: JSON.stringify({
+                    action: 'revision',
+                    comment: reworkComment.trim(),
+                    ...(reworkDeadline ? { deadline: new Date(reworkDeadline).toISOString() } : {})
+                })
+            });
+            setReworkTarget(null);
+            await load();
+        } catch (e) { setError(e.message); }
+        finally { setReworkSubmitting(false); }
+    };
+
+    const approveClient = async (submission) => {
+        try {
+            await api(`/api/projects/${submission.project._id}/client-approve`, { method: 'POST', body: '{}' });
+            await load();
+        } catch (e) { setError(e.message); }
+    };
+
+    const toggleClientEditor = (clientId, editorId) => {
+        setEditorSelections((prev) => {
+            const current = prev[clientId] || [];
+            const exists = current.includes(editorId);
+            return {
+                ...prev,
+                [clientId]: exists ? current.filter((id) => id !== editorId) : [...current, editorId]
+            };
+        });
+    };
+
+    const saveClientEditors = async (clientItem) => {
+        const selected = editorSelections[clientItem._id] || [];
+        setSavingClientId(clientItem._id);
+        setError('');
+        setPmNotice('');
+        try {
+            const updated = await api(`/api/pm/clients/${clientItem._id}/editors`, {
+                method: 'PATCH',
+                body: JSON.stringify({ editorIds: selected })
+            });
+            setPmClients((prev) => prev.map((c) => c._id === updated._id ? updated : c));
+            setBoardClients((prev) => {
+                const nextClients = prev.map((c) => c._id === updated._id ? updated : c);
+                setClientSelections(() => {
+                    const map = {};
+                    for (const edItem of editors) {
+                        map[edItem._id] = nextClients
+                            .filter((c) => (c.assignedEditors || []).some((e) => String(e._id || e) === String(edItem._id)))
+                            .map((c) => String(c._id));
+                    }
+                    return map;
+                });
+                return nextClients;
+            });
+            setEditorSelections((prev) => ({
+                ...prev,
+                [updated._id]: (updated.assignedEditors || []).map((e) => String(e._id || e))
+            }));
+            setExpandedAssignKey('');
+            const names = (updated.assignedEditors || []).map((e) => e.name).join(', ');
+            const isSinglePermanent = (updated.assignedEditors || []).length === 1;
+            setPmNotice(names
+                ? isSinglePermanent
+                    ? `${names} is now the permanent editor for ${updated.name}. All current & future projects from ${updated.name} auto-assign directly to ${names}.`
+                    : `Assigned permanent editors (${names}) to ${updated.name}. Uploaded projects from ${updated.name} now route directly to them.`
+                : `Cleared permanent editor assignment for ${updated.name}.`);
+            await load(true);
+        } catch (e) {
+            setError(e.message);
+        } finally {
+            setSavingClientId(null);
+        }
+    };
+
+    const saveMonthlyTarget = async (clientItem) => {
+        const parsed = Number(targetDraft);
+        if (!Number.isFinite(parsed) || parsed < 0) {
+            setError('Enter a valid monthly video count (0 or more).');
+            return;
+        }
+        setSavingTargetId(clientItem._id);
+        setError('');
+        try {
+            const updated = await api(`/api/pm/clients/${clientItem._id}/monthly-target`, {
+                method: 'PATCH',
+                body: JSON.stringify({ monthlyVideoTarget: Math.round(parsed) })
+            });
+            setBoardClients((prev) => prev.map((c) => c._id === updated._id ? updated : c));
+            setPmClients((prev) => prev.map((c) => c._id === updated._id ? updated : c));
+            setEditingTargetId('');
+            setPmNotice(`Updated ${updated.name}'s monthly video target to ${updated.monthlyVideoTarget}.`);
+        } catch (e) {
+            setError(e.message);
+        } finally {
+            setSavingTargetId('');
+        }
+    };
+
+    const currentIstMonthKey = (() => {
+        const istMs = Date.now() + 330 * 60 * 1000;
+        return new Date(istMs).toISOString().slice(0, 7);
+    })();
+    const toIstMonthKey = (value) => {
+        const ms = new Date(value || Date.now()).getTime() + 330 * 60 * 1000;
+        return new Date(ms).toISOString().slice(0, 7);
+    };
+
+    const pmBoardCards = (() => {
+        const sourceClients = boardClients.length > 0 ? boardClients : pmClients;
+        const clientIdSet = new Set(sourceClients.map((c) => String(c._id)));
+        const cards = [];
+        const matchedProjectIds = new Set();
+
+        for (const clientItem of sourceClients) {
+            const cid = String(clientItem._id);
+            const normalizedName = (clientItem.name || '').trim().toLowerCase();
+            const clientProjects = projects.filter((p) => {
+                const creatorId = String(p.createdBy?._id || p.createdBy || '');
+                if (creatorId === cid) return true;
+                return !clientIdSet.has(creatorId) && (p.clientName || '').trim().toLowerCase() === normalizedName;
+            });
+            clientProjects.forEach((p) => matchedProjectIds.add(p._id));
+
+            const monthProjects = clientProjects.filter((p) => toIstMonthKey(p.createdAt) === currentIstMonthKey);
+            const targetCount = Number(clientItem.monthlyVideoTarget || 0);
+            const perMonth = targetCount > 0 ? targetCount : monthProjects.length;
+            const completedCount = monthProjects.filter((p) => p.status === 'Completed').length;
+            const inReviewCount = monthProjects.filter((p) => ['Submitted', 'Admin Approved'].includes(p.status)).length;
+            const balanceCount = Math.max(0, perMonth - completedCount);
+
+            const selectedIds = editorSelections[cid] || (clientItem.assignedEditors || []).map((e) => String(e._id || e));
+            const assignedNames = (clientItem.assignedEditors && clientItem.assignedEditors.length > 0)
+                ? clientItem.assignedEditors.map((e) => e.name).filter(Boolean)
+                : editors.filter((ed) => selectedIds.includes(String(ed._id))).map((ed) => ed.name);
+
+            cards.push({
+                key: `client:${cid}`,
+                clientUser: clientItem,
+                clientName: clientItem.name,
+                subtitle: clientItem.email,
+                managerName: clientItem.assignedManager?.name || '',
+                assignedEditorNames: assignedNames,
+                needsEditorAssignment: (clientItem.assignedEditors || []).length === 0,
+                perMonth,
+                hasCustomTarget: targetCount > 0,
+                completedCount,
+                inReviewCount,
+                balanceCount,
+                projects: clientProjects
+            });
+        }
+
+        const unmatchedGroups = new Map();
+        for (const p of projects) {
+            if (matchedProjectIds.has(p._id)) continue;
+            const label = (p.clientName || 'Walk-in Client').trim() || 'Walk-in Client';
+            const groupKey = `name:${label.toLowerCase()}`;
+            if (!unmatchedGroups.has(groupKey)) unmatchedGroups.set(groupKey, { label, projects: [] });
+            unmatchedGroups.get(groupKey).projects.push(p);
+        }
+
+        for (const [groupKey, group] of unmatchedGroups.entries()) {
+            const monthProjects = group.projects.filter((p) => toIstMonthKey(p.createdAt) === currentIstMonthKey);
+            const perMonth = monthProjects.length;
+            const completedCount = monthProjects.filter((p) => p.status === 'Completed').length;
+            const inReviewCount = monthProjects.filter((p) => ['Submitted', 'Admin Approved'].includes(p.status)).length;
+            const balanceCount = Math.max(0, perMonth - completedCount);
+
+            const editorNamesSet = new Set();
+            for (const p of group.projects) {
+                if (p.assignedEditor?.name) editorNamesSet.add(p.assignedEditor.name);
+                if (Array.isArray(p.eligibleEditors)) {
+                    for (const ed of p.eligibleEditors) {
+                        if (ed?.name) editorNamesSet.add(ed.name);
+                    }
+                }
+            }
+            const assignedNames = [...editorNamesSet];
+            cards.push({
+                key: groupKey,
+                clientUser: null,
+                clientName: group.label,
+                subtitle: 'Project client',
+                managerName: '',
+                assignedEditorNames: assignedNames,
+                needsEditorAssignment: assignedNames.length === 0,
+                perMonth,
+                hasCustomTarget: false,
+                completedCount,
+                inReviewCount,
+                balanceCount,
+                projects: group.projects
+            });
+        }
+
+        return cards.sort((a, b) => {
+            if (a.needsEditorAssignment !== b.needsEditorAssignment) {
+                return a.needsEditorAssignment ? -1 : 1;
+            }
+            return b.projects.length - a.projects.length || a.clientName.localeCompare(b.clientName);
+        });
+    })();
+
+    const selectedBoardCard = pmBoardCards.find((c) => c.key === selectedBoardKey) || null;
+    const visibleProjects = selectedBoardCard ? selectedBoardCard.projects : projects;
+
+    const renderPmClientSquareGrid = (compact = false) => (
+        pmBoardCards.length === 0 ? (
+            <div className="empty">No clients or projects added yet.</div>
+        ) : (
+            <div className="pm-client-square-grid">
+                {pmBoardCards.map((card) => {
+                    const isExpanded = expandedAssignKey === card.key;
+                    const isSelected = selectedBoardKey === card.key;
+                    const chosenIds = card.clientUser
+                        ? (editorSelections[card.clientUser._id] || (card.clientUser.assignedEditors || []).map((e) => String(e._id || e)))
+                        : [];
+                    return (
+                        <article
+                            key={card.key}
+                            className={`pm-client-square-card ${card.needsEditorAssignment ? 'is-priority' : 'is-assigned'} ${isSelected ? 'is-selected' : ''}`}
+                        >
+                            <div className="pm-square-head">
+                                <span className={`pm-square-status ${card.needsEditorAssignment ? 'is-priority' : 'is-assigned'}`}>
+                                    {card.needsEditorAssignment ? '⚡ Assign permanent editor · Priority' : '✓ Permanent editor'}
+                                </span>
+                                <small className="pm-square-proj-pill">{card.projects.length} project{card.projects.length === 1 ? '' : 's'}</small>
+                            </div>
+
+                            <div className="pm-square-identity">
+                                <h3>{card.clientName}</h3>
+                                <p>{card.subtitle}{card.managerName ? ` · Mgr: ${card.managerName}` : ''}</p>
+                            </div>
+
+                            <div className="pm-square-editors">
+                                <span className="pm-square-label">Permanent editor(s)</span>
+                                {card.assignedEditorNames.length > 0 ? (
+                                    <div className="pm-square-editor-tags">
+                                        {card.assignedEditorNames.map((name) => (
+                                            <span key={name} className="pm-editor-tag">{name}</span>
+                                        ))}
+                                    </div>
+                                ) : (
+                                    <strong className="pm-unassigned-note">Needs permanent editor</strong>
+                                )}
+                            </div>
+
+                            <div className="pm-video-counts" aria-label="Monthly video counts">
+                                <div className="pm-video-stat">
+                                    <small>Per Month</small>
+                                    {card.clientUser && editingTargetId === card.clientUser._id ? (
+                                        <div className="pm-target-inline">
+                                            <input
+                                                type="number"
+                                                min="0"
+                                                value={targetDraft}
+                                                onChange={(e) => setTargetDraft(e.target.value)}
+                                                aria-label="Videos per month"
+                                            />
+                                            <button type="button" className="primary compact" disabled={savingTargetId === card.clientUser._id} onClick={() => saveMonthlyTarget(card.clientUser)}>✓</button>
+                                            <button type="button" className="secondary compact" onClick={() => setEditingTargetId('')}>×</button>
+                                        </div>
+                                    ) : (
+                                        <strong>
+                                            {card.perMonth}
+                                            {card.clientUser && (
+                                                <button
+                                                    type="button"
+                                                    className="pm-target-edit-btn"
+                                                    title="Set videos per month"
+                                                    onClick={() => {
+                                                        setEditingTargetId(card.clientUser._id);
+                                                        setTargetDraft(String(card.clientUser.monthlyVideoTarget || card.perMonth || 0));
+                                                    }}
+                                                >✎</button>
+                                            )}
+                                        </strong>
+                                    )}
+                                </div>
+                                <div className="pm-video-stat is-sent">
+                                    <small>Completed</small>
+                                    <strong>{card.completedCount}</strong>
+                                    {card.inReviewCount > 0 && <em className="pm-review-hint">+{card.inReviewCount} review</em>}
+                                </div>
+                                <div className="pm-video-stat is-balance">
+                                    <small>Balance</small>
+                                    <strong>{card.balanceCount}</strong>
+                                </div>
+                            </div>
+
+                            {isExpanded && card.clientUser && (
+                                <div className="pm-square-assign-box">
+                                    {editors.filter((ed) => ed.active).length === 0 ? (
+                                        <small className="voice-hint">No active editors available.</small>
+                                    ) : (
+                                        <div className="pm-editor-chips">
+                                            {editors.filter((ed) => ed.active).map((ed) => {
+                                                const checked = chosenIds.includes(String(ed._id));
+                                                return (
+                                                    <button
+                                                        key={ed._id}
+                                                        type="button"
+                                                        className={`pm-editor-chip ${checked ? 'active' : ''}`}
+                                                        aria-pressed={checked}
+                                                        disabled={savingClientId === card.clientUser._id}
+                                                        onClick={() => toggleClientEditor(card.clientUser._id, String(ed._id))}
+                                                    >
+                                                        <span>{checked ? '✓' : '+'}</span>
+                                                        <em>{ed.name}</em>
+                                                    </button>
+                                                );
+                                            })}
+                                        </div>
+                                    )}
+                                    <div className="pm-square-assign-actions">
+                                        <button type="button" className="secondary compact" onClick={() => setExpandedAssignKey('')}>Cancel</button>
+                                        <button type="button" className="primary compact" disabled={savingClientId === card.clientUser._id} onClick={() => saveClientEditors(card.clientUser)}>
+                                            {savingClientId === card.clientUser._id ? 'Saving…' : 'Save editors ✓'}
+                                        </button>
+                                    </div>
+                                </div>
+                            )}
+
+                            <div className="pm-square-footer">
+                                {card.clientUser ? (
+                                    <button
+                                        type="button"
+                                        className={card.needsEditorAssignment ? 'primary compact' : 'secondary compact'}
+                                        onClick={() => setExpandedAssignKey(isExpanded ? '' : card.key)}
+                                    >
+                                        {isExpanded ? 'Hide editors' : card.needsEditorAssignment ? '+ Assign editor' : '✎ Change editors'}
+                                    </button>
+                                ) : (
+                                    <button
+                                        type="button"
+                                        className="secondary compact"
+                                        onClick={() => onNavigate('editors')}
+                                    >
+                                        Assign via Editors →
+                                    </button>
+                                )}
+                                <button
+                                    type="button"
+                                    className="secondary compact"
+                                    onClick={() => {
+                                        if (compact) {
+                                            setSelectedBoardKey(card.key);
+                                            onNavigate('projects');
+                                        } else {
+                                            setSelectedBoardKey(isSelected ? '' : card.key);
+                                        }
+                                    }}
+                                >
+                                    {!compact && isSelected ? 'Show all' : `Projects (${card.projects.length})`}
+                                </button>
+                            </div>
+                        </article>
+                    );
+                })}
+            </div>
+        )
+    );
+
+    const toggleEditorClient = (editorId, clientId) => {
+        setClientSelections((prev) => {
+            const current = prev[editorId] || [];
+            const exists = current.includes(clientId);
+            return {
+                ...prev,
+                [editorId]: exists ? current.filter((id) => id !== clientId) : [...current, clientId]
+            };
+        });
+    };
+
+    const saveEditorClients = async (editorItem) => {
+        const selectedClients = clientSelections[editorItem._id] || [];
+        setSavingEditorId(editorItem._id);
+        setError('');
+        setPmNotice('');
+        try {
+            const res = await api(`/api/pm/editors/${editorItem._id}/clients`, {
+                method: 'PATCH',
+                body: JSON.stringify({ clientIds: selectedClients })
+            });
+            const nextClients = Array.isArray(res.clients) ? res.clients : pmClients;
+            setPmClients(nextClients);
+            setEditorSelections(() => {
+                const map = {};
+                for (const c of nextClients) {
+                    map[c._id] = (c.assignedEditors || []).map((e) => String(e._id || e));
+                }
+                return map;
+            });
+            setClientSelections((prev) => ({
+                ...prev,
+                [editorItem._id]: nextClients
+                    .filter((c) => (c.assignedEditors || []).some((e) => String(e._id || e) === String(editorItem._id)))
+                    .map((c) => String(c._id))
+            }));
+            const clientNames = nextClients
+                .filter((c) => (c.assignedEditors || []).some((e) => String(e._id || e) === String(editorItem._id)))
+                .map((c) => c.name)
+                .join(', ');
+            setPmNotice(clientNames
+                ? `Assigned client(s) ${clientNames} to ${editorItem.name}. ${editorItem.name} will now only see projects from their assigned client(s).`
+                : `Cleared assigned clients for ${editorItem.name}.`);
+            await load(true);
+        } catch (e) {
+            setError(e.message);
+        } finally {
+            setSavingEditorId(null);
+        }
+    };
+
+    return <>
+        {error && <div className="alert page-alert">{error}</div>}
+        {pmNotice && <div className="login-notice page-alert admin-notice-banner" role="status"><span>✓ {pmNotice}</span><button type="button" className="notice-dismiss" aria-label="Dismiss notice" onClick={() => setPmNotice('')}>×</button></div>}
+        {page === 'dashboard' && <>
+            <Header title={`${getTimeGreeting()}, ${user?.name || 'Project Manager'}`} subtitle="Project Manager workspace — oversee all client projects, assign permanent editors, and track reviews." action={<div className="dashboard-actions"><span className="live-clock">◷ {liveTime}</span></div>} />
+            <MonthlyDashboardPanel role="project_manager" />
+            <div className="dashboard-live-grid">
+                <section className="live-panel">
+                    <div className="live-panel-head"><div><p className="eyebrow">LIVE OPERATIONS</p><h2>Pipeline status</h2></div><span className="live-indicator"><i></i> Live</span></div>
+                    <div className="live-timeline">
+                        <div className="timeline-item"><span className="timeline-icon">◆</span><div><strong>Open projects</strong><p>{projects.filter((project) => project.status === 'Open').length} awaiting editor pickup</p></div><small>{projects.filter((project) => project.status === 'Open').length}</small></div>
+                        <div className="timeline-item"><span className="timeline-icon">▶</span><div><strong>Active edits</strong><p>{projects.filter((project) => ['In Progress', 'Revision Requested'].includes(project.status)).length} currently with editors</p></div><small>{projects.filter((project) => ['In Progress', 'Revision Requested'].includes(project.status)).length}</small></div>
+                        <div className="timeline-item"><span className="timeline-icon">★</span><div><strong>Client editor reviews</strong><p>{clientReviews.length} review(s) submitted by clients</p></div><small>{clientReviews.length}</small></div>
+                    </div>
+                </section>
+            </div>
+            <section className="admin-accounts-panel">
+                <div className="admin-accounts-head">
+                    <div>
+                        <p className="eyebrow">CLIENTS &amp; MONTHLY VIDEO TRACKER</p>
+                        <h2>All client projects ({pmBoardCards.length})</h2>
+                    </div>
+                    <button type="button" className="secondary compact" onClick={() => onNavigate('projects')}>Open Projects board →</button>
+                </div>
+                {renderPmClientSquareGrid(true)}
+            </section>
+        </>}
+        {page === 'clients' && <>
+            <Header title="Assigned clients" subtitle="Select one or more Editors for each Client. Projects uploaded by a Client go directly to their assigned Editors." />
+            {pmClients.length === 0 ? (
+                <div className="empty wallet-empty-card">
+                    <strong>No clients assigned to you yet</strong>
+                    <p>When Admin creates a Client and assigns you as their Project Manager, that Client will appear here.</p>
+                </div>
+            ) : (
+                <div className="editor-grid">
+                    {pmClients.map((clientItem) => {
+                        const chosenIds = editorSelections[clientItem._id] || (clientItem.assignedEditors || []).map((e) => String(e._id || e));
+                        const clientProjectsCount = projects.filter((p) => String(p.createdBy?._id || p.createdBy) === String(clientItem._id)).length;
+                        return (
+                            <article className={`editor-profile-card ${clientItem.active ? 'is-active' : 'is-inactive'}`} key={clientItem._id}>
+                                <div className="editor-card-head">
+                                    <div className="editor-card-identity">
+                                        <div className="avatar editor-card-avatar">{clientItem.name?.charAt(0)?.toUpperCase() || 'C'}</div>
+                                        <div className="editor-card-meta">
+                                            <h3>{clientItem.name}</h3>
+                                            <p>Client · {clientItem.email}{clientItem.assignedManager?.name ? ` · Mgr: ${clientItem.assignedManager.name}` : ''}</p>
+                                        </div>
+                                    </div>
+                                    <span className={`editor-status ${clientItem.active ? 'active' : 'inactive'}`}>
+                                        <i></i> {chosenIds.length} editor{chosenIds.length === 1 ? '' : 's'}
+                                    </span>
+                                </div>
+                                <div className="pm-editor-picker">
+                                    <span className="pm-picker-label">Assign Editors ({chosenIds.length} selected) · {clientProjectsCount} project(s)</span>
+                                    {editors.length === 0 ? (
+                                        <small className="voice-hint">No editors exist yet. Ask Admin to add Editors.</small>
+                                    ) : (
+                                        <div className="pm-editor-chips">
+                                            {editors.filter((ed) => ed.active).map((ed) => {
+                                                const checked = chosenIds.includes(String(ed._id));
+                                                return (
+                                                    <button
+                                                        key={ed._id}
+                                                        type="button"
+                                                        className={`pm-editor-chip ${checked ? 'active' : ''}`}
+                                                        aria-pressed={checked}
+                                                        disabled={savingClientId === clientItem._id}
+                                                        onClick={() => toggleClientEditor(clientItem._id, String(ed._id))}
+                                                    >
+                                                        <span>{checked ? '✓' : '+'}</span>
+                                                        <em>{ed.name}</em>
+                                                    </button>
+                                                );
+                                            })}
+                                        </div>
+                                    )}
+                                </div>
+                                <div className="editor-card-actions">
+                                    <button
+                                        type="button"
+                                        className="primary compact"
+                                        disabled={savingClientId === clientItem._id}
+                                        onClick={() => saveClientEditors(clientItem)}
+                                    >
+                                        {savingClientId === clientItem._id ? 'Saving…' : 'Save assigned editors ✓'}
+                                    </button>
+                                </div>
+                            </article>
+                        );
+                    })}
+                </div>
+            )}
+        </>}
+        {page === 'projects' && <>
+            <Header title="Projects" subtitle="Clients added by Admin appear here first for permanent editor assignment. Track monthly video count, sent videos, and balance per client." />
+            {showForm && editingProjectId && <form className="project-form" onSubmit={saveProject}><div className="form-title"><h2>Edit project</h2><button type="button" onClick={() => { setShowForm(false); setEditingProjectId(null); }}>×</button></div><div className="form-grid">
+                {[['name', 'Project name'], ['clientName', 'Client name'], ['footageLink', 'Footage link'], ['referenceLink', 'Reference link'], ['amount', 'Quoted amount']].map(([key, label]) => <label key={key}>{label}<input required={key !== 'referenceLink'} type={key === 'amount' ? 'number' : 'text'} value={form[key]} onChange={(e) => setForm({ ...form, [key]: e.target.value })} /></label>)}
+                <label>Deadline (Date &amp; Time)<DeadlineDateTimePicker required value={form.deadline} onChange={(val) => setForm({ ...form, deadline: val })} /></label>
+                <label className="wide">Description<textarea required value={form.description} onChange={(e) => setForm({ ...form, description: e.target.value })} /></label>
+            </div><button className="primary">Save changes</button></form>}
+            {renderPmClientSquareGrid(false)}
+            <section className="admin-accounts-panel">
+                <div className="admin-accounts-head">
+                    <div>
+                        <p className="eyebrow">{selectedBoardCard ? `CLIENT: ${selectedBoardCard.clientName.toUpperCase()}` : 'PROJECT LINEUP'}</p>
+                        <h2>{selectedBoardCard ? `${selectedBoardCard.clientName}'s projects (${visibleProjects.length})` : `All projects (${visibleProjects.length})`}</h2>
+                    </div>
+                    {selectedBoardCard && (
+                        <button type="button" className="secondary compact" onClick={() => setSelectedBoardKey('')}>Show all clients</button>
+                    )}
+                </div>
+                <div className="table-card"><table><thead><tr><th>Project</th><th>Client</th><th>Amount</th><th>Status</th><th>Deadline</th><th>Actions</th></tr></thead><tbody>{visibleProjects.length === 0 ? <tr><td colSpan="6" className="table-empty-cell">No projects in this view yet.</td></tr> : visibleProjects.map((project) => <tr key={project._id}><td><strong>{project.name}</strong><small>{project.assignedEditor?.name || (project.eligibleEditors?.length ? project.eligibleEditors.map((e) => e.name).join(', ') : 'Not assigned')}</small></td><td>{project.clientName}</td><td>{money(project.amount)}</td><td><span className={`status ${statusClass(project.status)}`}>{statusLabel(project.status)}</span></td><td>{formatDeadline(project.deadline)}</td><td><div className="table-actions">{project.assignedEditor && <button type="button" className="secondary compact action-chat" onClick={() => setChatProject(project)}>💬 Chat</button>}<button type="button" className="secondary compact action-edit" onClick={() => editProject(project)}>✎ Edit</button><button type="button" className="secondary compact action-delete" onClick={() => deleteProject(project)}>🗑 Delete</button></div></td></tr>)}</tbody></table></div>
+            </section>
+        </>}
+        {page === 'review' && <>
+            <Header title="Review queue" subtitle="Client ratings and feedback (goods &amp; bads) about editors on delivered videos." />
+            {clientReviews.length === 0 ? (
+                <div className="empty wallet-empty-card">
+                    <strong>No client editor reviews yet</strong>
+                    <p>Uploaded editor videos go straight to the Client&apos;s Review queue. Once a Client rates and reviews the editor, it appears here.</p>
+                </div>
+            ) : (
+                <div className="project-grid">{clientReviews.map((item) => (
+                    <article className="review-card" key={item._id}>
+                        <div className="card-head">
+                            <span className="status completed">{item.clientReviewRating ? `${'★'.repeat(item.clientReviewRating)}${'☆'.repeat(5 - item.clientReviewRating)} (${item.clientReviewRating}/5)` : 'Editor Review'}</span>
+                            <strong>{money(item.amount)}</strong>
+                        </div>
+                        <p className="client-name">{item.createdBy?.name || item.clientName || 'Client'}</p>
+                        <h3>{item.name || 'Untitled project'}</h3>
+                        <div className="review-meta">
+                            <span>Editor: <strong>{item.assignedEditor?.name || 'Unassigned'}</strong></span>
+                            <small>Reviewed {formatDeadline(item.clientReviewedAt || item.updatedAt)}</small>
+                        </div>
+                        {(item.clientEditorGoods || item.clientEditorBads) ? (
+                            <div className="review-feedback-grid">
+                                {item.clientEditorGoods && (
+                                    <div className="review-feedback-pill is-goods">
+                                        <strong>👍 Editor&apos;s Goods</strong>
+                                        <p>{item.clientEditorGoods}</p>
+                                    </div>
+                                )}
+                                {item.clientEditorBads && (
+                                    <div className="review-feedback-pill is-bads">
+                                        <strong>👎 Editor&apos;s Bads</strong>
+                                        <p>{item.clientEditorBads}</p>
+                                    </div>
+                                )}
+                            </div>
+                        ) : null}
+                        {(item.clientReviewComment || (!item.clientEditorGoods && !item.clientEditorBads)) && (
+                            <div className="revision-note client-review-quote">
+                                <strong>Client notes:</strong> {item.clientReviewComment || 'Rated without written notes.'}
+                            </div>
+                        )}
+                        {item.videoLink && <a className="video-link" href={item.videoLink} target="_blank" rel="noreferrer">Watch delivered video ↗</a>}
+                    </article>
+                ))}</div>
+            )}
+        </>}
+        {page === 'editors' && <>
+            <Header title="Editors directory" subtitle="Assign clients to each editor. Once assigned, that editor will only see projects posted by their assigned client(s)." />
+            <div className="editor-grid">{editors.map((editor) => {
+                const editorProjects = projects.filter((project) => project.assignedEditor && String(project.assignedEditor._id || project.assignedEditor) === String(editor._id));
+                const activeProjects = editorProjects.filter((project) => project.status !== 'Completed');
+                const completedCount = editorProjects.filter((project) => project.status === 'Completed').length;
+                const chosenClients = clientSelections[editor._id] || pmClients.filter((c) => (c.assignedEditors || []).some((e) => String(e._id || e) === String(editor._id))).map((c) => String(c._id));
+                return <article className={`editor-profile-card ${activeProjects.length > 0 ? 'working-now' : ''} ${editor.active ? 'is-active' : 'is-inactive'}`} key={editor._id}>
+                    <div className="editor-card-head">
+                        <div className="editor-card-identity">
+                            <div className="avatar editor-card-avatar">{editor.name?.charAt(0)?.toUpperCase() || 'E'}</div>
+                            <div className="editor-card-meta"><h3>{editor.name}</h3><p>{editor.roleType || 'Editor'} · {editor.email}</p></div>
+                        </div>
+                        <span className={`editor-status ${editor.active ? 'active' : 'inactive'}`}><i></i> {activeProjects.length > 0 ? 'Working' : editor.active ? 'Active' : 'Inactive'}</span>
+                    </div>
+                    <div className="editor-project-info">
+                        <div><span>Current project</span><strong>{activeProjects[0]?.name || 'No active project'}</strong></div>
+                        <em className="editor-completed-pill">{completedCount} completed</em>
+                    </div>
+                    <div className="pm-editor-picker">
+                        <span className="pm-picker-label">Assigned Clients ({chosenClients.length} selected)</span>
+                        {pmClients.length === 0 ? (
+                            <small className="voice-hint">No clients available to assign yet.</small>
+                        ) : (
+                            <div className="pm-editor-chips">
+                                {pmClients.map((clientItem) => {
+                                    const checked = chosenClients.includes(String(clientItem._id));
+                                    return (
+                                        <button
+                                            key={clientItem._id}
+                                            type="button"
+                                            className={`pm-editor-chip ${checked ? 'active' : ''}`}
+                                            aria-pressed={checked}
+                                            disabled={savingEditorId === editor._id}
+                                            onClick={() => toggleEditorClient(editor._id, String(clientItem._id))}
+                                        >
+                                            <span>{checked ? '✓' : '+'}</span>
+                                            <em>{clientItem.name}</em>
+                                        </button>
+                                    );
+                                })}
+                            </div>
+                        )}
+                    </div>
+                    <div className="editor-card-actions">
+                        <button
+                            type="button"
+                            className="primary compact"
+                            disabled={savingEditorId === editor._id || pmClients.length === 0}
+                            onClick={() => saveEditorClients(editor)}
+                        >
+                            {savingEditorId === editor._id ? 'Saving…' : 'Save assigned clients ✓'}
+                        </button>
+                        <button type="button" className="secondary compact" onClick={() => setSelectedEditor(editor)}>View profile</button>
+                    </div>
+                </article>;
+            })}</div>
+        </>}
+        {page === 'invoices' && <PmInvoicesSection />}
+        {page === 'settings' && <MyDetailsSection user={user} onUserUpdate={onUserUpdate} title="My details" subtitle="Manage your Project Manager name, email, and WhatsApp number." />}
+        {selectedEditor && <div className="payout-overlay" onMouseDown={(e) => { if (e.target === e.currentTarget) setSelectedEditor(null); }}>
+            <section className="payout-dialog editor-detail-dialog" role="dialog" aria-modal="true" aria-labelledby="pm-editor-title">
+                <div className="payout-dialog-heading"><div><p className="eyebrow">EDITOR PROFILE</p><h2 id="pm-editor-title">{selectedEditor.name}</h2></div><button type="button" className="payout-close" onClick={() => setSelectedEditor(null)}>×</button></div>
+                <dl className="editor-detail-grid">
+                    <div><dt>Email</dt><dd>{selectedEditor.email || 'Not provided'}</dd></div>
+                    <div><dt>Phone</dt><dd>{selectedEditor.phone || 'Not provided'}</dd></div>
+                    <div><dt>Role</dt><dd>{selectedEditor.roleType || 'Editor'}</dd></div>
+                    <div><dt>Status</dt><dd>{selectedEditor.active ? 'Active' : 'Inactive'}</dd></div>
+                </dl>
+                <div className="payout-dialog-actions"><button type="button" className="primary" onClick={() => setSelectedEditor(null)}>Close</button></div>
+            </section>
+        </div>}
+        {reworkTarget && <div className="payout-overlay" onMouseDown={(e) => { if (e.target === e.currentTarget && !reworkSubmitting) setReworkTarget(null); }}>
+            <section className="payout-dialog rework-dialog" role="dialog" aria-modal="true" aria-labelledby="pm-rework-title">
+                <div className="payout-dialog-heading"><div><p className="eyebrow">SEND REWORK TO EDITOR</p><h2 id="pm-rework-title">{reworkTarget.project?.name}</h2></div><button type="button" className="payout-close" disabled={reworkSubmitting} onClick={() => setReworkTarget(null)}>×</button></div>
+                <form onSubmit={submitRework}>
+                    <label className="payout-field">Rework instructions<textarea className="rework-textarea" required rows="3" placeholder="Mention timestamps or edit changes..." value={reworkComment} onChange={(e) => setReworkComment(e.target.value)} /></label>
+                    <label className="payout-field">Rework deadline<DeadlineDateTimePicker value={reworkDeadline} onChange={(val) => setReworkDeadline(val)} placeholder="Keep existing or pick new deadline" /></label>
+                    <div className="payout-dialog-actions"><button type="button" className="secondary" disabled={reworkSubmitting} onClick={() => setReworkTarget(null)}>Cancel</button><button type="submit" className="primary" disabled={reworkSubmitting}>{reworkSubmitting ? 'Sending…' : 'Send Rework →'}</button></div>
+                </form>
+            </section>
+        </div>}
+        {chatProject && <ProjectChatModal project={chatProject} currentUser={user} onClose={() => setChatProject(null)} />}
+    </>;
+}
+
+function ClientView({ onBusy, page, user, onUserUpdate, onNavigate }) {
+    const emptyForm = {
+        name: '',
+        clientName: user?.name || '',
+        footageLink: '',
+        referenceLink: '',
+        amount: '',
+        description: '',
+        deadline: ''
+    };
+    const [projects, setProjects] = useState([]);
+    const [submissions, setSubmissions] = useState([]);
+    const [clientPayments, setClientPayments] = useState([]);
+    const [reviewDrafts, setReviewDrafts] = useState({});
+    const [paymentForm, setPaymentForm] = useState({ projectId: '', amount: '', transactionId: '', paymentMethod: 'UPI', note: '', screenshot: null });
+    const [payingSubmitting, setPayingSubmitting] = useState(false);
+    const [paymentPreviewUrl, setPaymentPreviewUrl] = useState(null);
+    const [editingProjectId, setEditingProjectId] = useState(null);
+    const [form, setForm] = useState(emptyForm);
+    const [existingVoiceUrl, setExistingVoiceUrl] = useState('');
+    const [removeVoice, setRemoveVoice] = useState(false);
+    const [voiceBlob, setVoiceBlob] = useState(null);
+    const [voiceUrl, setVoiceUrl] = useState('');
+    const [recording, setRecording] = useState(false);
+    const [recordSeconds, setRecordSeconds] = useState(0);
+    const [recordError, setRecordError] = useState('');
+    const [submittingProject, setSubmittingProject] = useState(false);
+    const [error, setError] = useState('');
+    const [notice, setNotice] = useState('');
+    const [chatProject, setChatProject] = useState(null);
+    const [reworkChatProject, setReworkChatProject] = useState(null);
+    const [chatPeerId, setChatPeerId] = useState('');
+    const failCountRef = useRef(0);
+    const recorderRef = useRef(null);
+    const streamRef = useRef(null);
+    const timerRef = useRef(null);
+    const chunksRef = useRef([]);
+
+    const stopRecordingTracks = () => {
+        if (timerRef.current) {
+            window.clearInterval(timerRef.current);
+            timerRef.current = null;
+        }
+        if (streamRef.current) {
+            streamRef.current.getTracks().forEach((track) => track.stop());
+            streamRef.current = null;
+        }
+    };
+
+    const clearVoiceDraft = () => {
+        if (voiceUrl) URL.revokeObjectURL(voiceUrl);
+        setVoiceUrl('');
+        setVoiceBlob(null);
+        setRecordSeconds(0);
+    };
+
+    const resetUploadForm = () => {
+        if (recorderRef.current && recorderRef.current.state !== 'inactive') {
+            recorderRef.current.onstop = null;
+            recorderRef.current.stop();
+        }
+        recorderRef.current = null;
+        stopRecordingTracks();
+        clearVoiceDraft();
+        setRecording(false);
+        setRecordError('');
+        setEditingProjectId(null);
+        setExistingVoiceUrl('');
+        setRemoveVoice(false);
+        setForm({ ...emptyForm, clientName: user?.name || '' });
+    };
+
+    useEffect(() => () => {
+        if (recorderRef.current && recorderRef.current.state !== 'inactive') {
+            recorderRef.current.onstop = null;
+            recorderRef.current.stop();
+        }
+        stopRecordingTracks();
+    }, []);
+
+    const startVoiceRecording = async () => {
+        setRecordError('');
+        if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === 'undefined') {
+            setRecordError('Voice recording is not supported in this browser. Type your project brief below.');
+            return;
+        }
+        try {
+            clearVoiceDraft();
+            setRemoveVoice(false);
+            const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+            streamRef.current = stream;
+            const mimeType = MediaRecorder.isTypeSupported('audio/webm') ? 'audio/webm' : '';
+            const recorder = mimeType ? new MediaRecorder(stream, { mimeType }) : new MediaRecorder(stream);
+            chunksRef.current = [];
+            recorder.ondataavailable = (event) => {
+                if (event.data?.size > 0) chunksRef.current.push(event.data);
+            };
+            recorder.onstop = () => {
+                const finalType = recorder.mimeType || 'audio/webm';
+                const blob = new Blob(chunksRef.current, { type: finalType });
+                setVoiceBlob(blob);
+                setVoiceUrl(URL.createObjectURL(blob));
+                stopRecordingTracks();
+                setRecording(false);
+            };
+            recorderRef.current = recorder;
+            recorder.start();
+            setRecordSeconds(0);
+            setRecording(true);
+            timerRef.current = window.setInterval(() => setRecordSeconds((s) => s + 1), 1000);
+        } catch {
+            stopRecordingTracks();
+            setRecordError('Microphone access denied. Allow mic permission or enter your text brief below.');
+        }
+    };
+
+    const stopVoiceRecording = () => {
+        if (recorderRef.current && recorderRef.current.state !== 'inactive') {
+            recorderRef.current.stop();
+        } else {
+            stopRecordingTracks();
+            setRecording(false);
+        }
+    };
+
+    const load = async (silent = false) => {
+        try {
+            const [p, s, pay] = await Promise.all([api('/api/projects'), api('/api/submissions'), api('/api/client/payments')]);
+            failCountRef.current = 0;
+            setProjects(p);
+            setSubmissions(s);
+            setClientPayments(pay);
+            setError('');
+        } catch (e) {
+            failCountRef.current += 1;
+            if (!silent || failCountRef.current >= 2) setError(e.message);
+        }
+    };
+    const loadRef = useRef(load);
+    loadRef.current = load;
+    useEffect(() => {
+        const timer = window.setInterval(() => loadRef.current(true), 5000);
+        return () => window.clearInterval(timer);
+    }, []);
+    useEffect(() => {
+        setError('');
+        loadRef.current(false);
+    }, [page]);
+
+    const openNewUpload = () => {
+        resetUploadForm();
+        setNotice('');
+        onNavigate('upload');
+    };
+
+    const openEditUpload = (project) => {
+        resetUploadForm();
+        setNotice('');
+        setEditingProjectId(project._id);
+        setForm({
+            name: project.name || '',
+            clientName: project.clientName || user?.name || '',
+            footageLink: project.footageLink || '',
+            referenceLink: project.referenceLink || '',
+            amount: String(project.amount ?? ''),
+            description: project.description === 'Voice brief attached' ? '' : (project.description || ''),
+            deadline: toLocalDateTimeInput(project.deadline)
+        });
+        setExistingVoiceUrl(project.briefVoiceUrl || '');
+        setRemoveVoice(false);
+        onNavigate('upload');
+    };
+
+    const saveProject = async (event) => {
+        event.preventDefault();
+        setError('');
+        setRecordError('');
+        const hasText = Boolean(form.description.trim());
+        const hasVoice = Boolean(voiceBlob) || (Boolean(existingVoiceUrl) && !removeVoice);
+        if (!hasText && !hasVoice) {
+            setRecordError('Provide a text brief or record a voice brief before saving.');
+            return;
+        }
+        setSubmittingProject(true);
+        onBusy(true);
+        setNotice('');
+        try {
+            const body = new FormData();
+            body.append('name', form.name.trim());
+            body.append('clientName', (form.clientName || user?.name || 'Client').trim());
+            body.append('footageLink', form.footageLink.trim());
+            body.append('referenceLink', form.referenceLink.trim());
+            body.append('amount', String(Number(form.amount || 0)));
+            body.append('deadline', new Date(form.deadline).toISOString());
+            body.append('description', form.description.trim());
+            if (removeVoice && !voiceBlob) body.append('removeVoice', 'true');
+            if (voiceBlob) {
+                const ext = voiceBlob.type.includes('mp4') ? 'm4a' : voiceBlob.type.includes('ogg') ? 'ogg' : 'webm';
+                body.append('briefVoice', voiceBlob, `client-brief.${ext}`);
+            }
+
+            if (editingProjectId) {
+                await api(`/api/projects/${editingProjectId}`, { method: 'PATCH', body });
+                setNotice(`Updated "${form.name.trim()}" details.`);
+            } else {
+                await api('/api/projects', { method: 'POST', body });
+                setNotice(`Uploaded "${form.name.trim()}". Your project is now live for editors.`);
+            }
+            resetUploadForm();
+            await load();
+            onNavigate('projects');
+        } catch (e) { setError(e.message); }
+        finally {
+            setSubmittingProject(false);
+            onBusy(false);
+        }
+    };
+
+    const approveDelivery = async (project) => {
+        const draft = reviewDrafts[project._id] || {
+            rating: project.clientReviewRating || 5,
+            goods: project.clientEditorGoods || '',
+            bads: project.clientEditorBads || '',
+            comment: project.clientReviewComment || ''
+        };
+        onBusy(true);
+        setNotice('');
+        try {
+            await api(`/api/projects/${project._id}/client-approve`, {
+                method: 'POST',
+                body: JSON.stringify({
+                    ...(draft.rating ? { rating: Number(draft.rating) } : {}),
+                    goods: draft.goods || '',
+                    bads: draft.bads || '',
+                    comment: draft.comment || ''
+                })
+            });
+            setNotice(`Approved "${project.name}" and sent your editor review to Admin & Project Manager.`);
+            await load();
+        } catch (e) { setError(e.message); }
+        finally { onBusy(false); }
+    };
+
+    const submitClientReview = async (project) => {
+        const draft = reviewDrafts[project._id] || {
+            rating: project.clientReviewRating || 5,
+            goods: project.clientEditorGoods || '',
+            bads: project.clientEditorBads || '',
+            comment: project.clientReviewComment || ''
+        };
+        onBusy(true);
+        setNotice('');
+        setError('');
+        try {
+            await api(`/api/projects/${project._id}/client-review`, {
+                method: 'POST',
+                body: JSON.stringify({
+                    ...(draft.rating ? { rating: Number(draft.rating) } : {}),
+                    goods: draft.goods ?? project.clientEditorGoods ?? '',
+                    bads: draft.bads ?? project.clientEditorBads ?? '',
+                    comment: draft.comment ?? project.clientReviewComment ?? ''
+                })
+            });
+            setNotice(`Editor review for "${project.name}" saved for Admin & Project Manager.`);
+            await load();
+        } catch (e) { setError(e.message); }
+        finally { onBusy(false); }
+    };
+
+    const submitClientPayment = async (event) => {
+        event.preventDefault();
+        if (payingSubmitting) return;
+        setPayingSubmitting(true);
+        setError('');
+        setNotice('');
+        try {
+            const body = new FormData();
+            if (paymentForm.projectId) body.append('projectId', paymentForm.projectId);
+            body.append('amount', String(Number(paymentForm.amount)));
+            body.append('transactionId', paymentForm.transactionId.trim());
+            body.append('paymentMethod', paymentForm.paymentMethod);
+            body.append('note', paymentForm.note.trim());
+            if (paymentForm.screenshot) body.append('screenshot', paymentForm.screenshot);
+            await api('/api/client/payments', { method: 'POST', body });
+            setPaymentForm({ projectId: '', amount: '', transactionId: '', paymentMethod: 'UPI', note: '', screenshot: null });
+            setNotice('Payment recorded successfully and visible in Admin Dashboard.');
+            await load();
+        } catch (e) { setError(e.message); }
+        finally { setPayingSubmitting(false); }
+    };
+
+    const readyForApproval = projects.filter((p) => ['Submitted', 'Admin Approved'].includes(p.status));
+
+    return <>
+        {error && <div className="alert page-alert">{error}</div>}
+        {notice && <div className="login-notice page-alert admin-notice-banner" role="status"><span>✓ {notice}</span><button type="button" className="notice-dismiss" aria-label="Dismiss notice" onClick={() => setNotice('')}>×</button></div>}
+        {page === 'dashboard' && <>
+            <Header title={`${getTimeGreeting()}, ${user?.name || 'Client'}`} subtitle="Client Dashboard — upload raw footage, track progress, and approve final edits." action={<button type="button" className="primary" onClick={openNewUpload}>⬆ Upload video</button>} />
+            {readyForApproval.length > 0 && (
+                <div className="marketplace-alert review-alert" role="alert">
+                    <span className="alert-bell">✓</span>
+                    <div>
+                        <strong>{readyForApproval.length} video delivery(ies) in your Review queue</strong>
+                        <p>Watch delivered videos, rate the editor with goods &amp; bads, send rework, or approve.</p>
+                    </div>
+                    <button type="button" className="primary compact" onClick={() => onNavigate('review')}>Open Review queue →</button>
+                </div>
+            )}
+            <MonthlyDashboardPanel role="client" />
+            <div className="dashboard-live-grid">
+                <section className="live-panel">
+                    <div className="live-panel-head">
+                        <div><p className="eyebrow">QUICK START</p><h2>Upload video materials</h2></div>
+                        <button type="button" className="secondary compact" onClick={openNewUpload}>Open Upload Page →</button>
+                    </div>
+                    <div className="live-timeline">
+                        <div className="timeline-item"><span className="timeline-icon">📁</span><div><strong>1. Google Drive footage</strong><p>Share raw clips, B-roll, and audio stems from Google Drive</p></div></div>
+                        <div className="timeline-item"><span className="timeline-icon">▶</span><div><strong>2. Reference video links</strong><p>Attach style, pacing, or edit examples to match your vision</p></div></div>
+                        <div className="timeline-item"><span className="timeline-icon">🎙</span><div><strong>3. Voice &amp; text brief</strong><p>Record voice instructions and write project notes anytime</p></div></div>
+                    </div>
+                </section>
+                <section className="live-panel">
+                    <div className="live-panel-head">
+                        <div><p className="eyebrow">DEDICATED TEAM</p><h2>Your permanent editor(s)</h2></div>
+                        {Array.isArray(user?.permanentEditors) && user.permanentEditors.length > 0 && (
+                            <button type="button" className="secondary compact" onClick={() => { setChatPeerId(user.permanentEditors[0]._id); onNavigate('chat'); }}>💬 Message editor →</button>
+                        )}
+                    </div>
+                    {Array.isArray(user?.permanentEditors) && user.permanentEditors.length > 0 ? (
+                        <div className="live-timeline">
+                            {user.permanentEditors.map((ed) => (
+                                <div className="timeline-item" key={ed._id}>
+                                    <span className="timeline-icon">✎</span>
+                                    <div>
+                                        <strong>{ed.name} · {ed.roleType || 'Editor'}</strong>
+                                        <p>{user.permanentEditors.length === 1 ? 'Permanent editor — every video you upload auto-assigns directly to them' : 'Assigned permanent team — your uploaded videos go straight to them'}</p>
+                                    </div>
+                                    <small><button type="button" className="secondary compact" onClick={() => { setChatPeerId(ed._id); onNavigate('chat'); }}>💬 Chat</button></small>
+                                </div>
+                            ))}
+                        </div>
+                    ) : (
+                        <div className="live-timeline">
+                            <div className="timeline-item"><span className="timeline-icon">◷</span><div><strong>Awaiting permanent editor assignment</strong><p>Your Project Manager will assign your dedicated editor soon.</p></div></div>
+                        </div>
+                    )}
+                </section>
+            </div>
+        </>}
+        {page === 'upload' && <>
+            <Header
+                title={editingProjectId ? 'Update project details' : 'Upload video'}
+                subtitle={editingProjectId ? 'Update footage Drive link, reference links, voice brief, or text instructions.' : 'Share your raw footage Drive link, reference video link, and brief in voice and text.'}
+                action={editingProjectId && <button type="button" className="secondary" onClick={openNewUpload}>+ Switch to new upload</button>}
+            />
+            <form className="client-upload-layout" onSubmit={saveProject}>
+                <div className="client-upload-main">
+                    <section className="settings-card client-upload-card">
+                        <div className="settings-heading">
+                            <div className="avatar large">1</div>
+                            <div><p className="eyebrow">STEP 1 · PROJECT DETAILS</p><h2>Video project info</h2></div>
+                        </div>
+                        <div className="form-grid">
+                            <label>Project name
+                                <input required placeholder="e.g. Product Launch Reel" value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} />
+                            </label>
+                            <label>Brand / Client name
+                                <input required placeholder="Your name or brand" value={form.clientName} onChange={(e) => setForm({ ...form, clientName: e.target.value })} />
+                            </label>
+                            <label>Budget (₹)
+                                <input required type="number" min="0" placeholder="e.g. 2500" value={form.amount} onChange={(e) => setForm({ ...form, amount: e.target.value })} />
+                            </label>
+                            <label>Deadline (Date &amp; Time)
+                                <DeadlineDateTimePicker required value={form.deadline} onChange={(val) => setForm({ ...form, deadline: val })} />
+                            </label>
+                        </div>
+                    </section>
+
+                    <section className="settings-card client-upload-card">
+                        <div className="settings-heading">
+                            <div className="avatar large">2</div>
+                            <div><p className="eyebrow">STEP 2 · MEDIA LINKS</p><h2>Footage &amp; reference links</h2></div>
+                        </div>
+                        <label>Raw footage Google Drive link
+                            <input required type="url" placeholder="https://drive.google.com/drive/folders/..." value={form.footageLink} onChange={(e) => setForm({ ...form, footageLink: e.target.value })} />
+                            <small className="field-help">Paste the shared Google Drive folder or file link containing your raw clips.</small>
+                        </label>
+                        <label>Reference video link (YouTube / Drive / Reel)
+                            <input placeholder="https://www.youtube.com/watch?v=... or reference video link" value={form.referenceLink} onChange={(e) => setForm({ ...form, referenceLink: e.target.value })} />
+                            <small className="field-help">Optional — share a reference edit or style sample for the editor to follow.</small>
+                        </label>
+                    </section>
+
+                    <section className="settings-card client-upload-card">
+                        <div className="settings-heading">
+                            <div className="avatar large">3</div>
+                            <div><p className="eyebrow">STEP 3 · CREATIVE BRIEF</p><h2>Voice &amp; text description</h2></div>
+                        </div>
+                        {recordError && <div className="alert">{recordError}</div>}
+                        <div className="voice-recorder-box client-voice-box">
+                            <div className="voice-recorder-head">
+                                <strong>🎙 Voice brief</strong>
+                                {recording && <span className="voice-rec-badge"><i></i> Recording {pad2(Math.floor(recordSeconds / 60))}:{pad2(recordSeconds % 60)}</span>}
+                            </div>
+                            <div className="voice-recorder-controls">
+                                {!recording ? (
+                                    <button type="button" className="secondary" disabled={submittingProject} onClick={startVoiceRecording}>
+                                        {voiceUrl || (existingVoiceUrl && !removeVoice) ? '🎙 Re-record voice' : '🎙 Record voice brief'}
+                                    </button>
+                                ) : (
+                                    <button type="button" className="primary voice-stop-btn" onClick={stopVoiceRecording}>⏹ Stop recording</button>
+                                )}
+                                {voiceUrl && !recording && (
+                                    <button type="button" className="secondary compact" disabled={submittingProject} onClick={clearVoiceDraft}>Discard new audio</button>
+                                )}
+                                {!voiceUrl && existingVoiceUrl && !removeVoice && !recording && (
+                                    <button type="button" className="secondary compact payout-delete" disabled={submittingProject} onClick={() => setRemoveVoice(true)}>Remove saved audio</button>
+                                )}
+                            </div>
+                            {voiceUrl && <audio className="voice-player" controls src={voiceUrl} />}
+                            {!voiceUrl && existingVoiceUrl && !removeVoice && (
+                                <div className="brief-voice-inline">
+                                    <small>Saved voice brief</small>
+                                    <audio className="voice-player" controls src={existingVoiceUrl} preload="metadata" />
+                                </div>
+                            )}
+                            {!voiceUrl && (!existingVoiceUrl || removeVoice) && !recording && (
+                                <small className="voice-hint">Explain cuts, pacing, music mood, or key moments in your own voice.</small>
+                            )}
+                        </div>
+                        <label>Text brief &amp; editing notes
+                            <textarea rows="4" placeholder="Write clear instructions, target duration, subtitles, color mood, or timestamps..." value={form.description} onChange={(e) => setForm({ ...form, description: e.target.value })} />
+                            <small className="field-help">You can provide both a voice note and written instructions.</small>
+                        </label>
+                        <div className="settings-actions">
+                            <button type="submit" className="primary" disabled={submittingProject || recording}>
+                                {submittingProject ? 'Saving…' : editingProjectId ? 'Update project details ✓' : 'Publish project for editing →'}
+                            </button>
+                            {editingProjectId && (
+                                <button type="button" className="secondary" disabled={submittingProject} onClick={() => { resetUploadForm(); onNavigate('projects'); }}>Cancel edit</button>
+                            )}
+                        </div>
+                    </section>
+                </div>
+
+                <aside className="notification-card client-upload-aside">
+                    <p className="eyebrow">UPLOAD CHECKLIST</p>
+                    <h2>Live summary</h2>
+                    <div className="channel-row"><span>📁</span><div><strong>Raw footage</strong><small>{form.footageLink ? 'Drive link added ✓' : 'Waiting for Drive link'}</small></div></div>
+                    <div className="channel-row"><span>▶</span><div><strong>Reference video</strong><small>{form.referenceLink ? 'Reference added ✓' : 'Optional'}</small></div></div>
+                    <div className="channel-row"><span>🎙</span><div><strong>Voice brief</strong><small>{voiceBlob || (existingVoiceUrl && !removeVoice) ? 'Audio attached ✓' : 'Not recorded yet'}</small></div></div>
+                    <div className="channel-row"><span>📝</span><div><strong>Text brief</strong><small>{form.description.trim() ? 'Notes added ✓' : 'Optional if voice added'}</small></div></div>
+                    <div className="channel-row"><span>🔒</span><div><strong>Permanent editor</strong><small>{user?.permanentEditors?.length === 1 ? `${user.permanentEditors[0].name} (auto-assigned on publish)` : user?.permanentEditors?.length > 1 ? user.permanentEditors.map((e) => e.name).join(', ') : 'Assigned by Project Manager'}</small></div></div>
+                </aside>
+            </form>
+        </>}
+        {page === 'projects' && <>
+            <Header title="My projects" subtitle="Review uploaded materials, update project briefs, and chat with assigned editors." action={<button type="button" className="primary" onClick={openNewUpload}>⬆ Upload video</button>} />
+            {projects.length === 0 ? (
+                <div className="empty wallet-empty-card">
+                    <strong>No uploaded video projects yet</strong>
+                    <p>Use the Upload video page to share your Drive footage link, reference video, and voice/text brief.</p>
+                </div>
+            ) : (
+                <div className="project-grid">
+                    {projects.map((project) => (
+                        <article className="project-card" key={project._id}>
+                            <div className="card-head">
+                                <span className={`status ${statusClass(project.status)}`}>{statusLabel(project.status)}</span>
+                                <strong>{money(project.amount)}</strong>
+                            </div>
+                            <p className="client-name">{project.clientName}</p>
+                            <h3>{project.name}</h3>
+                            <p className="description">{project.description}</p>
+                            {project.briefVoiceUrl && (
+                                <div className="brief-voice-inline">
+                                    <small>🎙 Voice brief</small>
+                                    <audio className="voice-player" controls src={project.briefVoiceUrl} preload="metadata" />
+                                </div>
+                            )}
+                            <div className="project-meta">
+                                <span>◷ Due {formatDeadline(project.deadline)}</span>
+                                <span>{project.assignedEditor?.name ? `✎ ${project.assignedEditor.name}` : project.eligibleEditors?.length ? `Sent to ${project.eligibleEditors.map((e) => e.name).join(', ')}` : 'Waiting for editor assignment'}</span>
+                            </div>
+                            <div className="project-detail-links">
+                                {project.footageLink && <a className="video-link" href={project.footageLink} target="_blank" rel="noreferrer">📁 Raw footage ↗</a>}
+                                {project.referenceLink && <a className="video-link" href={project.referenceLink} target="_blank" rel="noreferrer">▶ Reference ↗</a>}
+                            </div>
+                            <div className="card-footer-actions">
+                                <button type="button" className="secondary compact" onClick={() => openEditUpload(project)}>✎ Update details</button>
+                                {project.assignedEditor && <button type="button" className="secondary compact" onClick={() => setChatProject(project)}>💬 Project chat</button>}
+                                {project.assignedEditor?._id && <button type="button" className="secondary compact" onClick={() => { setChatPeerId(project.assignedEditor._id); onNavigate('chat'); }}>💬 Personal chat</button>}
+                            </div>
+                        </article>
+                    ))}
+                </div>
+            )}
+        </>}
+        {page === 'review' && <>
+            <Header title="Review queue" subtitle="Videos uploaded by editors come only here. Rate the editor, write their goods &amp; bads, request rework, or approve." />
+            {submissions.length === 0 ? (
+                <div className="empty wallet-empty-card"><strong>No deliveries in Review queue yet</strong><p>Once an editor uploads a finished video for your project, it will appear here.</p></div>
+            ) : (
+                <div className="project-grid">{submissions.map((submission) => {
+                    const project = submission.project || {};
+                    const isCompleted = project.status === 'Completed';
+                    const canApprove = ['Submitted', 'Admin Approved'].includes(project.status);
+                    const canRework = ['Submitted', 'Admin Approved', 'Revision Requested'].includes(project.status);
+                    const canReview = ['Submitted', 'Admin Approved', 'Completed'].includes(project.status);
+                    const draft = reviewDrafts[project._id] || {
+                        rating: project.clientReviewRating || 5,
+                        goods: project.clientEditorGoods || '',
+                        bads: project.clientEditorBads || '',
+                        comment: project.clientReviewComment || ''
+                    };
+                    const chatTarget = { ...project, assignedEditor: submission.editor };
+                    return <article className="review-card" key={submission._id}>
+                        <div className="card-head">
+                            <span className={`status ${statusClass(isCompleted ? 'Completed' : submission.status)}`}>{isCompleted ? 'Completed' : statusLabel(submission.status)}</span>
+                            <strong>{money(project.amount)}</strong>
+                        </div>
+                        <p className="client-name">{project.clientName || user?.name || 'Client'}</p>
+                        <h3>{project.name || 'Untitled project'}</h3>
+                        <div className="review-meta">
+                            <span>Editor: <strong>{submission.editor?.name || 'Editor'}</strong></span>
+                            <small>Submitted {formatDeadline(submission.createdAt)}</small>
+                        </div>
+                        <a className="video-link" href={submission.link} target="_blank" rel="noreferrer">Watch video ↗</a>
+                        {canRework && (
+                            <div className="button-row client-review-actions">
+                                <button type="button" className="secondary" onClick={() => setReworkChatProject(chatTarget)}>
+                                    {project.status === 'Revision Requested' ? '💬 Rework chat' : '🔁 Rework'}
+                                </button>
+                                {submission.editor?._id && (
+                                    <button type="button" className="secondary" onClick={() => { setChatPeerId(submission.editor._id); onNavigate('chat'); }}>
+                                        💬 Personal chat
+                                    </button>
+                                )}
+                            </div>
+                        )}
+                        {project.status === 'Revision Requested' && (
+                            <div className="review-status-note">Rework sent — waiting for editor to upload updated video</div>
+                        )}
+                        {canReview && (
+                            <div className="client-review-form">
+                                <div className="client-rating-row">
+                                    <span>Rate editor:</span>
+                                    {[1, 2, 3, 4, 5].map((star) => (
+                                        <button
+                                            key={star}
+                                            type="button"
+                                            className={`star-btn ${(Number(draft.rating) || 0) >= star ? 'active' : ''}`}
+                                            onClick={() => setReviewDrafts((prev) => ({ ...prev, [project._id]: { ...draft, rating: star } }))}
+                                        >★</button>
+                                    ))}
+                                </div>
+                                <label className="client-review-field">
+                                    <span>Editor&apos;s Goods (Strengths)</span>
+                                    <textarea
+                                        rows="2"
+                                        placeholder="What did the editor do well? (e.g. pacing, cuts, color grading...)"
+                                        value={draft.goods}
+                                        onChange={(e) => setReviewDrafts((prev) => ({ ...prev, [project._id]: { ...draft, goods: e.target.value } }))}
+                                    />
+                                </label>
+                                <label className="client-review-field">
+                                    <span>Editor&apos;s Bads (Areas to improve)</span>
+                                    <textarea
+                                        rows="2"
+                                        placeholder="What can the editor improve? (e.g. audio sync, captions, transitions...)"
+                                        value={draft.bads}
+                                        onChange={(e) => setReviewDrafts((prev) => ({ ...prev, [project._id]: { ...draft, bads: e.target.value } }))}
+                                    />
+                                </label>
+                                <label className="client-review-field">
+                                    <span>Additional notes (optional)</span>
+                                    <textarea
+                                        rows="2"
+                                        placeholder="Any overall feedback about this editor..."
+                                        value={draft.comment}
+                                        onChange={(e) => setReviewDrafts((prev) => ({ ...prev, [project._id]: { ...draft, comment: e.target.value } }))}
+                                    />
+                                </label>
+                                {canApprove ? (
+                                    <button type="button" className="primary full" onClick={() => approveDelivery(project)}>Approve &amp; Submit Editor Review ✓</button>
+                                ) : (
+                                    <button type="button" className="secondary compact" onClick={() => submitClientReview(project)}>
+                                        {project.clientReviewedAt ? 'Update Editor Review →' : 'Submit Editor Review →'}
+                                    </button>
+                                )}
+                            </div>
+                        )}
+                        {isCompleted && <div className="countdown-banner is-submitted"><span>✓ Approved by you</span><strong>Completed</strong></div>}
+                    </article>;
+                })}</div>
+            )}
+        </>}
+        {page === 'chat' && <PersonalChatSection user={user} initialPeerId={chatPeerId} />}
+        {page === 'payments' && <>
+            <Header title="Payments" subtitle="Submit payment details for your projects — reflected automatically in Admin Dashboard." />
+            <div className="settings-grid">
+                <form className="settings-card client-upload-card" onSubmit={submitClientPayment}>
+                    <div className="settings-heading">
+                        <div className="avatar large">₹</div>
+                        <div><p className="eyebrow">RECORD PAYMENT</p><h2>Pay for your project</h2></div>
+                    </div>
+                    <label>Project (optional)
+                        <select
+                            className="manager-assign-select"
+                            value={paymentForm.projectId}
+                            onChange={(e) => {
+                                const pid = e.target.value;
+                                const matched = projects.find((p) => p._id === pid);
+                                setPaymentForm((prev) => ({
+                                    ...prev,
+                                    projectId: pid,
+                                    amount: !prev.amount && matched?.amount ? String(matched.amount) : prev.amount
+                                }));
+                            }}
+                        >
+                            <option value="">General payment / Retainer</option>
+                            {projects.map((p) => (
+                                <option key={p._id} value={p._id}>{p.name} ({money(p.amount)})</option>
+                            ))}
+                        </select>
+                    </label>
+                    <label>Amount paid (₹)
+                        <input required type="number" min="1" step="0.01" placeholder="e.g. 2500" value={paymentForm.amount} onChange={(e) => setPaymentForm({ ...paymentForm, amount: e.target.value })} />
+                    </label>
+                    <label>Payment method
+                        <select className="manager-assign-select" value={paymentForm.paymentMethod} onChange={(e) => setPaymentForm({ ...paymentForm, paymentMethod: e.target.value })}>
+                            <option value="UPI">UPI</option>
+                            <option value="Bank Transfer">Bank Transfer</option>
+                            <option value="Card">Card</option>
+                            <option value="Other">Other</option>
+                        </select>
+                    </label>
+                    <label>UPI / Transaction reference ID
+                        <input placeholder="e.g. 671038539073" value={paymentForm.transactionId} onChange={(e) => setPaymentForm({ ...paymentForm, transactionId: e.target.value })} />
+                    </label>
+                    <label>Payment screenshot (optional)
+                        <input type="file" accept="image/*" onChange={(e) => setPaymentForm({ ...paymentForm, screenshot: e.target.files?.[0] || null })} />
+                    </label>
+                    <label>Note (optional)
+                        <textarea rows="2" placeholder="Payment remark or invoice note..." value={paymentForm.note} onChange={(e) => setPaymentForm({ ...paymentForm, note: e.target.value })} />
+                    </label>
+                    <div className="settings-actions">
+                        <button type="submit" className="primary" disabled={payingSubmitting}>{payingSubmitting ? 'Submitting…' : 'Submit payment ✓'}</button>
+                    </div>
+                </form>
+                <aside className="notification-card">
+                    <p className="eyebrow">PAYMENT SUMMARY</p>
+                    <h2>Your payments ({clientPayments.length})</h2>
+                    <div className="channel-row"><span>₹</span><div><strong>Total paid</strong><small>{money(clientPayments.reduce((sum, cp) => sum + (cp.amount || 0), 0))}</small></div></div>
+                    <div className="channel-row"><span>▣</span><div><strong>Linked projects</strong><small>{projects.length} project(s)</small></div></div>
+                </aside>
+            </div>
+            <section className="admin-accounts-panel">
+                <div className="admin-accounts-head"><div><p className="eyebrow">HISTORY</p><h2>Submitted payments ({clientPayments.length})</h2></div></div>
+                <div className="table-card">
+                    <table>
+                        <thead><tr><th>Date</th><th>Project</th><th>Amount</th><th>Transaction ID</th><th>Status</th><th>Receipt</th></tr></thead>
+                        <tbody>
+                            {clientPayments.length === 0 ? (
+                                <tr><td colSpan="6" className="table-empty-cell">No payments submitted yet.</td></tr>
+                            ) : clientPayments.map((cp) => (
+                                <tr key={cp._id}>
+                                    <td>{new Date(cp.createdAt).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' })}</td>
+                                    <td>{cp.project?.name || 'General payment'}</td>
+                                    <td><strong>{money(cp.amount)}</strong></td>
+                                    <td>{cp.transactionId || cp.paymentMethod || 'Recorded'}</td>
+                                    <td><span className={`status ${cp.status === 'Paid' ? 'completed' : 'submitted'}`}>{cp.status}</span></td>
+                                    <td>{cp.screenshotUrl ? <button type="button" className="secondary compact" onClick={() => setPaymentPreviewUrl(cp.screenshotUrl)}>View</button> : <small>—</small>}</td>
+                                </tr>
+                            ))}
+                        </tbody>
+                    </table>
+                </div>
+            </section>
+            {paymentPreviewUrl && <div className="payout-overlay" onMouseDown={(e) => { if (e.target === e.currentTarget) setPaymentPreviewUrl(null); }}>
+                <section className="payout-dialog payout-preview-dialog" role="dialog" aria-modal="true"><div className="payout-dialog-heading"><div><p className="eyebrow">PAYMENT RECEIPT</p><h2>Screenshot</h2></div><button type="button" className="payout-close" onClick={() => setPaymentPreviewUrl(null)}>×</button></div><img className="payout-preview-image" src={paymentPreviewUrl} alt="Payment receipt" /></section>
+            </div>}
+        </>}
+        {page === 'settings' && <MyDetailsSection user={user} onUserUpdate={onUserUpdate} title="My details" subtitle="Manage your Client name, email, and WhatsApp number." />}
+        {chatProject && <ProjectChatModal project={chatProject} currentUser={user} onClose={() => setChatProject(null)} />}
+        {reworkChatProject && (
+            <ProjectChatModal
+                project={reworkChatProject}
+                currentUser={user}
+                reworkMode
+                onReworkSent={() => {
+                    setNotice(`Rework chat message sent to ${reworkChatProject.assignedEditor?.name || 'Editor'}.`);
+                    load(true);
+                }}
+                onClose={() => setReworkChatProject(null)}
+            />
         )}
     </>;
 }
@@ -2239,6 +5568,7 @@ export default function App() {
     const [page, setPage] = useState(() => window.location.hash.replace('#/', '') || 'dashboard');
     const [inviteToken, setInviteToken] = useState(() => getInviteTokenFromHash());
     const [busy, setBusy] = useState(false);
+    const [switchingRole, setSwitchingRole] = useState(false);
     const [dark, setDark] = useState(() => { try { return localStorage.getItem('frameflow_theme') === 'dark'; } catch { return false; } });
     useEffect(() => {
         const onHashChange = () => setInviteToken(getInviteTokenFromHash());
@@ -2246,21 +5576,57 @@ export default function App() {
         return () => window.removeEventListener('hashchange', onHashChange);
     }, []);
     useEffect(() => {
+        if (!user || !localStorage.getItem('frameflow_token')) return;
+        api('/api/me').then((me) => {
+            if (!me) return;
+            const synced = {
+                id: me._id || user.id,
+                name: me.name || user.name,
+                email: me.email || user.email,
+                phone: me.phone || '',
+                role: me.role || user.role,
+                roleType: me.roleType || user.roleType || 'Editor',
+                allowedRoles: Array.isArray(me.allowedRoles) ? me.allowedRoles : [me.role || user.role],
+                assignedClients: Array.isArray(me.assignedClients) ? me.assignedClients : [],
+                permanentEditors: Array.isArray(me.permanentEditors) ? me.permanentEditors : []
+            };
+            localStorage.setItem('frameflow_user', JSON.stringify(synced));
+            setUser(synced);
+        }).catch(() => undefined);
+    }, []);
+    useEffect(() => {
+        document.documentElement.classList.toggle('dark', dark);
         document.body.classList.toggle('dark', dark);
         try { localStorage.setItem('frameflow_theme', dark ? 'dark' : 'light'); } catch { /* ignore storage errors */ }
     }, [dark]);
     useEffect(() => {
-        if (inviteToken) return;
-        if (user?.role === 'editor' && !['marketplace', 'projects', 'wallet', 'settings'].includes(page)) {
-            setPage('marketplace');
-            window.location.hash = '/marketplace';
-        } else if (user?.role === 'admin' && !['dashboard', 'projects', 'review', 'editors', 'create-user', 'payments', 'settings'].includes(page)) {
-            setPage('dashboard');
-            window.location.hash = '/dashboard';
+        if (inviteToken || !user?.role) return;
+        const allowed = ALLOWED_PAGES_BY_ROLE[user.role] || ['dashboard'];
+        const fallback = defaultPageForRole(user.role);
+        if (!allowed.includes(page)) {
+            setPage(fallback);
+            window.location.hash = `/${fallback}`;
         }
     }, [user, page, inviteToken]);
     const navigate = (next) => { setPage(next); window.location.hash = `/${next}` };
     const logout = () => { localStorage.removeItem('frameflow_token'); localStorage.removeItem('frameflow_user'); setUser(null) };
+    const switchRole = async (nextRole) => {
+        if (switchingRole || !nextRole || nextRole === user?.role) return;
+        setSwitchingRole(true);
+        try {
+            const data = await api('/api/auth/switch-role', { method: 'POST', body: JSON.stringify({ role: nextRole }) });
+            localStorage.setItem('frameflow_token', data.token);
+            localStorage.setItem('frameflow_user', JSON.stringify(data.user));
+            const startPage = defaultPageForRole(data.user.role);
+            setUser(data.user);
+            setPage(startPage);
+            window.location.hash = `/${startPage}`;
+        } catch {
+            /* keep current session on error */
+        } finally {
+            setSwitchingRole(false);
+        }
+    };
     useEffect(() => {
         const onUnauthorized = () => {
             localStorage.removeItem('frameflow_token');
@@ -2276,20 +5642,26 @@ export default function App() {
             currentUser={user}
             onLogoutForInvite={logout}
             onComplete={(next) => {
-                const startPage = next.role === 'editor' ? 'marketplace' : 'dashboard';
+                const startPage = defaultPageForRole(next.role);
                 setInviteToken('');
                 setUser(next);
                 setPage(startPage);
                 window.location.hash = `/${startPage}`;
             }}
             onBackToLogin={() => {
-                const fallbackPage = user?.role === 'editor' ? 'marketplace' : 'dashboard';
+                const fallbackPage = defaultPageForRole(user?.role);
                 setInviteToken('');
                 setPage(fallbackPage);
                 window.location.hash = user ? `/${fallbackPage}` : '';
             }}
         />;
     }
-    if (!user) return <Login onLogin={(next) => { const startPage = next.role === 'editor' ? 'marketplace' : 'dashboard'; setUser(next); setPage(startPage); window.location.hash = `/${startPage}`; }} />;
-    return <Shell user={user} onLogout={logout} page={page} onNavigate={navigate} dark={dark} onToggleTheme={() => setDark((prev) => !prev)}>{busy && <div className="busy">Working…</div>}{user.role === 'admin' ? <AdminView onBusy={setBusy} page={page} user={user} onUserUpdate={setUser} onNavigate={navigate} /> : user.role === 'editor' ? <EditorView onBusy={setBusy} page={page} user={user} onUserUpdate={setUser} onNavigate={navigate} /> : <div><Header title="Client workspace" subtitle="View and approve assigned projects." /><div className="empty">Client project tools are ready for your posted projects.</div></div>}</Shell>;
+    if (!user) return <Login onLogin={(next) => { const startPage = defaultPageForRole(next.role); setUser(next); setPage(startPage); window.location.hash = `/${startPage}`; }} />;
+    return <Shell user={user} onLogout={logout} page={page} onNavigate={navigate} dark={dark} onToggleTheme={() => setDark((prev) => !prev)} onSwitchRole={switchRole} switchingRole={switchingRole}>
+        {busy && <div className="busy">Working…</div>}
+        {user.role === 'admin' && <AdminView onBusy={setBusy} page={page} user={user} onUserUpdate={setUser} onNavigate={navigate} />}
+        {user.role === 'project_manager' && <ProjectManagerView onBusy={setBusy} page={page} user={user} onUserUpdate={setUser} onNavigate={navigate} />}
+        {user.role === 'editor' && <EditorView onBusy={setBusy} page={page} user={user} onUserUpdate={setUser} onNavigate={navigate} />}
+        {user.role === 'client' && <ClientView onBusy={setBusy} page={page} user={user} onUserUpdate={setUser} onNavigate={navigate} />}
+    </Shell>;
 }
