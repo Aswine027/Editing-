@@ -192,8 +192,9 @@ export function buildInvoiceEmailHtml(invoice, actionUrl) {
 }
 
 export async function sendEmail(to, subject, text, html = null, extraAttachments = []) {
+    if (!to || /@(?:example\.(?:com|org|net)|.*\.test)$/i.test(String(to).trim())) return;
     const transport = mailTransport();
-    if (!transport || !to) return;
+    if (!transport) return;
     const senderEmail = process.env.SMTP_FROM || (process.env.SMTP_HOST?.includes('gmail') ? process.env.SMTP_USER : (process.env.ADMIN_EMAIL || process.env.SMTP_USER));
     const useLogoCid = Boolean(html && html.includes('cid:befhue-logo@befhue') && hasLogoAsset());
     const attachments = [

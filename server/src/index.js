@@ -10,7 +10,7 @@ import path from 'path';
 import fs from 'fs';
 import crypto from 'crypto';
 import { User, PendingSignup, Project, Submission, WalletTransaction, Payout, ProjectMessage, UserInvite, ClientPayment, MonthlyStat, DirectMessage, Invoice, InvoiceTemplate, AppNotification } from './models.js';
-import { sendEmail, sendWhatsApp, mailTransport, buildWelcomeEmail, buildNewProjectEmail, buildBrandedEmail, buildInvoiceEmailHtml, buildInvoiceEmailText } from './notifications.js';
+import { sendEmail, sendWhatsApp, mailTransport, buildWelcomeEmail, buildInvoiceEmailHtml, buildInvoiceEmailText } from './notifications.js';
 import { extractPdfPlaceholders, fillSamplePdfTemplate, buildBefhueInvoicePdf, isKnownInvoiceKey } from './invoicePdf.js';
 
 const app = express();
@@ -997,19 +997,12 @@ app.post('/api/projects', auth(['admin', 'client']), upload.single('briefVoice')
         const baseUrl = getPublicBaseUrl(req);
         const deadlineLabel = formatServerDeadline(project.deadline);
 
-        await Promise.allSettled(editors.flatMap((editor) => {
+        await Promise.allSettled(editors.map((editor) => {
             const loginUrl = `${baseUrl}/#/?email=${encodeURIComponent(editor.email)}`;
             const isPermanentDirect = autoAssignedEditorId && String(autoAssignedEditorId) === String(editor._id);
-            const text = isPermanentDirect
-                ? `New Permanent Client Project Assigned\n\nProject: ${project.name}\nClient: ${project.clientName}\nAmount: ₹${project.amount}\nDeadline: ${deadlineLabel}\nDescription: ${project.description}\n\nOpen My projects on befhue. to start editing:\n${loginUrl}`
-                : `New Project on befhue.\n\nProject: ${project.name}\nClient: ${project.clientName}\nAmount: ₹${project.amount}\nDeadline: ${deadlineLabel}\nDescription: ${project.description}\n\nSign in to accept this project:\n${loginUrl}`;
-            const html = buildNewProjectEmail({ editorName: editor.name, project, deadlineLabel, loginUrl });
-            return [
-                sendEmail(editor.email, isPermanentDirect ? `Assigned Project (${project.clientName}): ${project.name}` : `New Project: ${project.name} (₹${project.amount})`, text, html),
-                sendWhatsApp(editor.phone, isPermanentDirect
-                    ? `Assigned to you (Permanent Editor for ${project.clientName}): ${project.name}. Amount: ₹${project.amount}. Deadline: ${deadlineLabel}. Open befhue.: ${loginUrl}`
-                    : `New project: ${project.name}. Quoted: ₹${project.amount}. Deadline: ${deadlineLabel}. Login to befhue. to claim it: ${loginUrl}`)
-            ];
+            return sendWhatsApp(editor.phone, isPermanentDirect
+                ? `Assigned to you (Permanent Editor for ${project.clientName}): ${project.name}. Amount: ₹${project.amount}. Deadline: ${deadlineLabel}. Open befhue.: ${loginUrl}`
+                : `New project: ${project.name}. Quoted: ₹${project.amount}. Deadline: ${deadlineLabel}. Login to befhue. to claim it: ${loginUrl}`);
         }));
         const populatedProject = await Project.findById(project._id)
             .populate('assignedEditor', 'name email')
@@ -1101,13 +1094,9 @@ app.post('/api/projects/:id/claim', auth(['editor']), async (req, res, next) => 
 
         const editorName = editor?.name || 'An editor';
         const deadline = formatServerDeadline(project.deadline);
-        const emailText = `Project claimed\n\nProject: ${project.name}\nClient: ${project.clientName}\nAmount: ₹${project.amount}\nDeadline: ${deadline}\nEditor: ${editorName}\nEditor email: ${editor?.email || 'Not available'}\nEditor phone: ${editor?.phone || 'Not available'}\n\nPlease open befhue. to track the project.`;
         const whatsappText = `befhue.: “${project.name}” was claimed by ${editorName} (${editor?.phone || editor?.email || 'editor'}). Deadline: ${deadline}. Amount: ₹${project.amount}.`;
 
-        await Promise.allSettled(admins.flatMap((admin) => [
-            sendEmail(admin.email, `Project claimed: ${project.name}`, emailText),
-            sendWhatsApp(admin.phone, whatsappText)
-        ]));
+        await Promise.allSettled(admins.map((admin) => sendWhatsApp(admin.phone, whatsappText)));
 
         res.json(project);
     } catch (error) { next(error); }
@@ -1137,30 +1126,10 @@ app.post('/api/projects/:id/submissions', auth(['editor']), async (req, res, nex
             User.findById(project.createdBy).select('name email phone role')
         ]);
         const editorLabel = editor?.name || 'An editor';
-        const baseUrl = getPublicBaseUrl(req);
-        const reviewUrl = `${baseUrl}/#/review`;
-        const mailText = `New video uploaded to your Review Queue\n\nProject: ${project.name}\nClient: ${project.clientName}\nEditor: ${editorLabel} (${editor?.email || ''})\nFinal video link: ${finalLink}\n\nOpen befhue. Review Queue to watch, request rework, or rate & review the editor:\n${reviewUrl}`;
-        const mailHtml = buildBrandedEmail({
-            title: 'READY FOR YOUR REVIEW',
-            greeting: `New delivery: ${project.name}`,
-            message: `${editorLabel} uploaded the edited video to your Client Review Queue. Watch the video, approve or request rework, and write a review about the editor's work.`,
-            detailRows: [
-                ['Project', project.name],
-                ['Client', project.clientName],
-                ['Editor', editor?.email ? `${editorLabel} (${editor.email})` : editorLabel],
-                ['Amount', `₹${project.amount}`],
-                ['Video Link', finalLink]
-            ],
-            buttonLabel: 'Open Review Queue →',
-            actionUrl: reviewUrl,
-            footer: 'You can rate the editor, share their goods & bads, or request rework directly from your Review Queue.'
-        });
-        const recipientEmail = projectClient?.role === 'client' ? projectClient.email : null;
         const recipientPhone = projectClient?.role === 'client' ? projectClient.phone : null;
         const monitorTargets = await resolveManagerAndAdminTargets(project.assignedManager);
         const clientTargets = projectClient ? [{ userId: projectClient._id, role: 'client', route: '#/review' }] : [];
         await Promise.allSettled([
-            ...(recipientEmail ? [sendEmail(recipientEmail, `Ready for review: ${project.name}`, mailText, mailHtml)] : []),
             ...(recipientPhone ? [sendWhatsApp(recipientPhone, `befhue.: ${editorLabel} uploaded "${project.name}" to your Review Queue. Link: ${finalLink}`)] : []),
             createDesktopNotifications([...clientTargets, ...monitorTargets], {
                 type: 'review_submitted',
@@ -1208,7 +1177,6 @@ app.patch('/api/submissions/:id/review', auth(['admin', 'project_manager']), upl
             }
             await Promise.all([submission.save(), submission.project.save()]);
             await Promise.allSettled([
-                sendEmail(submission.editor?.email, `Rework requested: ${submission.project.name}`, `${submission.comment}\n\nOpen befhue. My projects to listen/view feedback and upload your updated edit.`),
                 sendWhatsApp(submission.editor?.phone, `Rework requested for ${submission.project.name}: ${submission.comment}`)
             ]);
         } else if (action === 'approve') {
@@ -1310,10 +1278,9 @@ app.post('/api/projects/:id/client-rework', auth(['client']), upload.single('voi
         });
         const populatedMsg = await ProjectMessage.findById(message._id).populate('sender', 'name role');
 
-        if (project.assignedEditor?.email || project.assignedEditor?.phone) {
+        if (project.assignedEditor?.phone) {
             const noteText = text || 'Voice rework message attached';
             await Promise.allSettled([
-                sendEmail(project.assignedEditor?.email, `Client rework requested: ${project.name}`, `${noteText}\n\nOpen befhue. My projects to reply and upload your updated edit.`),
                 sendWhatsApp(project.assignedEditor?.phone, `Client requested rework for ${project.name}: ${noteText}`)
             ]);
         }
