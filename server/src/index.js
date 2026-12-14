@@ -11,7 +11,7 @@ import fs from 'fs';
 import crypto from 'crypto';
 import { User, PendingSignup, Project, Submission, WalletTransaction, Payout, ProjectMessage, UserInvite, ClientPayment, MonthlyStat, DirectMessage, Invoice, InvoiceTemplate } from './models.js';
 import { sendEmail, sendWhatsApp, mailTransport, buildWelcomeEmail, buildNewProjectEmail, buildBrandedEmail, buildInvoiceEmailHtml, buildInvoiceEmailText } from './notifications.js';
-import { extractPdfPlaceholders, fillSamplePdfTemplate, isKnownInvoiceKey } from './invoicePdf.js';
+import { extractPdfPlaceholders, fillSamplePdfTemplate, buildBefhueInvoicePdf, isKnownInvoiceKey } from './invoicePdf.js';
 
 const app = express();
 for (const method of ['get', 'post', 'patch', 'delete']) {
@@ -1724,27 +1724,40 @@ const computeClientInvoiceDraft = async (clientDoc, opts = {}) => {
         periodEnd = range.periodEnd;
     }
 
-    const countMode = opts.countMode || clientDoc.billingCountMode || 'completed';
-    const eligibleStatuses = countMode === 'completed'
-        ? ['Completed']
-        : ['Submitted', 'Admin Approved', 'Completed'];
-
-    const matchedProjects = await Project.find({
-        createdBy: clientDoc._id,
-        status: { $in: eligibleStatuses },
-        $or: [
-            { updatedAt: { $gte: periodStart, $lte: periodEnd } },
-            { createdAt: { $gte: periodStart, $lte: periodEnd } }
-        ]
-    })
-        .populate('assignedEditor', 'name email')
-        .sort({ createdAt: 1 })
-        .lean();
+    const countMode = opts.countMode || clientDoc.billingCountMode || 'given';
+    const baseFilter = { createdBy: clientDoc._id };
+    let matchedProjects;
+    if (countMode === 'given') {
+        matchedProjects = await Project.find({
+            ...baseFilter,
+            createdAt: { $gte: periodStart, $lte: periodEnd }
+        })
+            .populate('assignedEditor', 'name email')
+            .sort({ createdAt: 1 })
+            .lean();
+    } else {
+        const eligibleStatuses = countMode === 'completed'
+            ? ['Completed']
+            : ['Submitted', 'Admin Approved', 'Completed'];
+        matchedProjects = await Project.find({
+            ...baseFilter,
+            status: { $in: eligibleStatuses },
+            $or: [
+                { updatedAt: { $gte: periodStart, $lte: periodEnd } },
+                { createdAt: { $gte: periodStart, $lte: periodEnd } }
+            ]
+        })
+            .populate('assignedEditor', 'name email')
+            .sort({ createdAt: 1 })
+            .lean();
+    }
 
     const autoCalculatedCount = matchedProjects.length;
     const overrideCount = opts.videoCount !== undefined && opts.videoCount !== '' && opts.videoCount !== null
         ? Number(opts.videoCount)
-        : (clientDoc.manualVideoCount !== null && clientDoc.manualVideoCount !== undefined ? Number(clientDoc.manualVideoCount) : null);
+        : (countMode !== 'given' && clientDoc.manualVideoCount !== null && clientDoc.manualVideoCount !== undefined
+            ? Number(clientDoc.manualVideoCount)
+            : null);
     const videoCount = overrideCount !== null && Number.isFinite(overrideCount) && overrideCount >= 0
         ? Math.round(overrideCount)
         : autoCalculatedCount;
@@ -1758,7 +1771,8 @@ const computeClientInvoiceDraft = async (clientDoc, opts = {}) => {
     const taxPercent = Number.isFinite(rawTax) && rawTax >= 0 && rawTax <= 100 ? rawTax : 0;
 
     const projectSum = matchedProjects.reduce((sum, p) => sum + Number(p.amount || 0), 0);
-    const subtotal = ratePerVideo > 0
+    const useQuotedProjectSum = (countMode === 'given' && !(opts.ratePerVideo !== undefined && opts.ratePerVideo !== '' && Number(opts.ratePerVideo) > 0) && !(ratePerVideo > 0 && projectSum === 0)) || ratePerVideo <= 0;
+    const subtotal = !useQuotedProjectSum
         ? Math.round(videoCount * ratePerVideo * 100) / 100
         : (overrideCount !== null && overrideCount !== autoCalculatedCount && autoCalculatedCount > 0
             ? Math.round((projectSum / autoCalculatedCount) * videoCount * 100) / 100
@@ -1770,8 +1784,9 @@ const computeClientInvoiceDraft = async (clientDoc, opts = {}) => {
         name: p.name,
         editorName: p.assignedEditor?.name || '',
         status: p.status,
+        givenAt: p.createdAt,
         deliveredAt: p.updatedAt || p.createdAt,
-        amount: ratePerVideo > 0 ? ratePerVideo : Number(p.amount || 0)
+        amount: !useQuotedProjectSum ? ratePerVideo : Number(p.amount || 0)
     }));
 
     return {
@@ -1823,27 +1838,26 @@ const deliverInvoiceEmail = async (invoice, baseUrl) => {
     const text = buildInvoiceEmailText(invoice, paymentsUrl);
     const html = buildInvoiceEmailHtml(invoice, paymentsUrl);
     try {
-        const attachments = [];
         const activeTpl = await InvoiceTemplate.findOne({ active: true }).sort({ updatedAt: -1 }).lean();
-        if (activeTpl?.pdfBase64) {
-            const filledBuffer = await fillSamplePdfTemplate(
-                Buffer.from(activeTpl.pdfBase64, 'base64'),
-                invoice,
-                invoice.customValues || {}
-            );
-            attachments.push({
-                filename: `Invoice-${invoice.invoiceNumber}.pdf`,
-                content: filledBuffer,
-                contentType: 'application/pdf'
-            });
-            invoice.templateUsed = true;
-        }
+        const clientPhone = invoice.client?.phone || (await User.findById(invoice.client).select('phone').lean())?.phone || '';
+        const pdfDraft = { ...(invoice.toObject ? invoice.toObject() : invoice), clientPhone };
+        const filledBuffer = activeTpl?.pdfBase64
+            ? await fillSamplePdfTemplate(Buffer.from(activeTpl.pdfBase64, 'base64'), pdfDraft, invoice.customValues || {})
+            : await buildBefhueInvoicePdf(pdfDraft, invoice.customValues || {});
+
+        const attachments = [{
+            filename: `Invoice-${invoice.invoiceNumber}.pdf`,
+            content: filledBuffer,
+            contentType: 'application/pdf'
+        }];
+        invoice.templateUsed = true;
+
         await sendEmail(invoice.clientEmail, subject, text, html, attachments);
         invoice.status = invoice.status === 'Paid' ? 'Paid' : 'Sent';
         invoice.sentAt = new Date();
         invoice.emailError = '';
         await invoice.save();
-        return { emailSent: true, emailError: '', templateUsed: Boolean(invoice.templateUsed) };
+        return { emailSent: true, emailError: '', templateUsed: true };
     } catch (err) {
         invoice.emailError = err?.message || 'Failed to send invoice email';
         await invoice.save();
@@ -1950,7 +1964,7 @@ app.patch('/api/pm/clients/:id/billing', auth(['project_manager', 'admin']), asy
         if ('autoSendInvoice' in req.body) {
             client.autoSendInvoice = Boolean(req.body.autoSendInvoice);
         }
-        if (['completed', 'delivered'].includes(req.body.billingCountMode)) {
+        if (['given', 'completed', 'delivered'].includes(req.body.billingCountMode)) {
             client.billingCountMode = req.body.billingCountMode;
         }
         await client.save();
@@ -2024,9 +2038,6 @@ app.delete('/api/pm/invoice-template', auth(['project_manager', 'admin']), async
 app.post('/api/pm/invoices/preview-pdf', auth(['project_manager', 'admin']), async (req, res, next) => {
     try {
         const activeTpl = await InvoiceTemplate.findOne({ active: true }).sort({ updatedAt: -1 }).lean();
-        if (!activeTpl?.pdfBase64) {
-            return res.status(404).json({ message: 'Upload a sample invoice PDF first' });
-        }
         const { clientId, monthKey, billingDay, periodStart, periodEnd, videoCount, ratePerVideo, taxPercent, countMode, invoiceNumber, notes, customValues } = req.body;
         if (!mongoose.isValidObjectId(clientId)) {
             return res.status(400).json({ message: 'Select a valid client' });
@@ -2044,15 +2055,16 @@ app.post('/api/pm/invoices/preview-pdf', auth(['project_manager', 'admin']), asy
             taxPercent,
             countMode
         });
-        const filled = await fillSamplePdfTemplate(
-            Buffer.from(activeTpl.pdfBase64, 'base64'),
-            {
-                ...draft,
-                invoiceNumber: String(invoiceNumber || '').trim() || 'DRAFT',
-                notes: String(notes || '').trim()
-            },
-            customValues && typeof customValues === 'object' ? customValues : {}
-        );
+        const fullDraft = {
+            ...draft,
+            clientPhone: clientDoc.phone || '',
+            invoiceNumber: String(invoiceNumber || '').trim() || `INV-${draft.monthKey.replace('-', '')}-PREVIEW`,
+            notes: String(notes || '').trim()
+        };
+        const safeCustom = customValues && typeof customValues === 'object' ? customValues : {};
+        const filled = activeTpl?.pdfBase64
+            ? await fillSamplePdfTemplate(Buffer.from(activeTpl.pdfBase64, 'base64'), fullDraft, safeCustom)
+            : await buildBefhueInvoicePdf(fullDraft, safeCustom);
         res.setHeader('Content-Type', 'application/pdf');
         res.setHeader('Content-Disposition', 'inline; filename="invoice-preview.pdf"');
         res.send(filled);
@@ -2061,17 +2073,13 @@ app.post('/api/pm/invoices/preview-pdf', auth(['project_manager', 'admin']), asy
 
 app.get('/api/pm/invoices/:id/pdf', auth(['project_manager', 'admin']), async (req, res, next) => {
     try {
-        const invoice = await Invoice.findById(req.params.id).lean();
+        const invoice = await Invoice.findById(req.params.id).populate('client', 'phone').lean();
         if (!invoice) return res.status(404).json({ message: 'Invoice not found' });
         const activeTpl = await InvoiceTemplate.findOne({ active: true }).sort({ updatedAt: -1 }).lean();
-        if (!activeTpl?.pdfBase64) {
-            return res.status(404).json({ message: 'Upload a sample invoice PDF to render PDF copies' });
-        }
-        const filled = await fillSamplePdfTemplate(
-            Buffer.from(activeTpl.pdfBase64, 'base64'),
-            invoice,
-            invoice.customValues || {}
-        );
+        const fullDraft = { ...invoice, clientPhone: invoice.client?.phone || '' };
+        const filled = activeTpl?.pdfBase64
+            ? await fillSamplePdfTemplate(Buffer.from(activeTpl.pdfBase64, 'base64'), fullDraft, invoice.customValues || {})
+            : await buildBefhueInvoicePdf(fullDraft, invoice.customValues || {});
         const safeName = String(invoice.invoiceNumber || 'invoice').replace(/[^a-zA-Z0-9_-]/g, '');
         const disposition = req.query.download === '1' ? 'attachment' : 'inline';
         res.setHeader('Content-Type', 'application/pdf');

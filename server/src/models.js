@@ -14,7 +14,7 @@ const userSchema = new mongoose.Schema({
     ratePerVideo: { type: Number, default: 0, min: 0 },
     manualVideoCount: { type: Number, default: null, min: 0 },
     autoSendInvoice: { type: Boolean, default: true },
-    billingCountMode: { type: String, enum: ['completed', 'delivered'], default: 'completed' },
+    billingCountMode: { type: String, enum: ['given', 'completed', 'delivered'], default: 'given' },
     roleType: { type: String, enum: ['Editor', 'Designer'], default: 'Editor' },
     active: { type: Boolean, default: true },
     emailVerified: { type: Boolean, default: false },
@@ -180,6 +180,7 @@ const invoiceSchema = new mongoose.Schema({
         name: String,
         editorName: String,
         status: String,
+        givenAt: Date,
         deliveredAt: Date,
         amount: { type: Number, default: 0 }
     }],

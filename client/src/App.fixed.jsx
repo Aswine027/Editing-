@@ -3348,7 +3348,7 @@ function PmInvoicesSection() {
         ratePerVideo: 0,
         manualVideoCount: '',
         autoSendInvoice: true,
-        billingCountMode: 'completed'
+        billingCountMode: 'given'
     });
     const [genForm, setGenForm] = useState(() => {
         const d = getDefaultDates(initialIstMonth, 25);
@@ -3381,12 +3381,13 @@ function PmInvoicesSection() {
     const syncClientInputs = (clientDoc) => {
         if (!clientDoc) return;
         const bDay = Number(clientDoc.billingDay || 25);
+        const mode = clientDoc.billingCountMode || 'given';
         setBillingCfg({
             billingDay: bDay,
-            ratePerVideo: Number(clientDoc.ratePerVideo || 0),
-            manualVideoCount: clientDoc.manualVideoCount !== null && clientDoc.manualVideoCount !== undefined ? String(clientDoc.manualVideoCount) : '',
+            ratePerVideo: mode === 'given' ? 0 : Number(clientDoc.ratePerVideo || 0),
+            manualVideoCount: mode === 'given' ? '' : (clientDoc.manualVideoCount !== null && clientDoc.manualVideoCount !== undefined ? String(clientDoc.manualVideoCount) : ''),
             autoSendInvoice: clientDoc.autoSendInvoice !== false,
-            billingCountMode: clientDoc.billingCountMode || 'completed'
+            billingCountMode: mode
         });
         setGenForm((prev) => {
             const dates = getDefaultDates(prev.monthKey || initialIstMonth, bDay);
@@ -3394,8 +3395,8 @@ function PmInvoicesSection() {
                 ...prev,
                 periodStart: dates.start,
                 periodEnd: dates.end,
-                videoCount: clientDoc.manualVideoCount !== null && clientDoc.manualVideoCount !== undefined ? String(clientDoc.manualVideoCount) : '',
-                ratePerVideo: String(clientDoc.ratePerVideo || 0)
+                videoCount: mode === 'given' ? '' : (clientDoc.manualVideoCount !== null && clientDoc.manualVideoCount !== undefined ? String(clientDoc.manualVideoCount) : ''),
+                ratePerVideo: mode === 'given' ? '' : (Number(clientDoc.ratePerVideo || 0) > 0 ? String(clientDoc.ratePerVideo) : '')
             };
         });
     };
@@ -3431,7 +3432,7 @@ function PmInvoicesSection() {
     }, []);
 
     useEffect(() => {
-        if (!sampleTemplate || !selectedClientId) {
+        if (!selectedClientId) {
             setPdfPreviewUrl((prev) => { if (prev) URL.revokeObjectURL(prev); return ''; });
             return;
         }
@@ -3452,7 +3453,7 @@ function PmInvoicesSection() {
                         ...(genForm.videoCount !== '' ? { videoCount: Number(genForm.videoCount) } : {}),
                         ...(genForm.ratePerVideo !== '' ? { ratePerVideo: Number(genForm.ratePerVideo) } : {}),
                         taxPercent: Number(genForm.taxPercent || 0),
-                        countMode: billingCfg.billingCountMode || 'completed',
+                        countMode: billingCfg.billingCountMode || 'given',
                         invoiceNumber: genForm.invoiceNumber.trim() || undefined,
                         notes: genForm.notes.trim(),
                         customValues
@@ -3548,8 +3549,8 @@ function PmInvoicesSection() {
                     periodEnd: endIso,
                     ...(customForm.videoCount !== '' ? { videoCount: Number(customForm.videoCount) } : {}),
                     ...(customForm.ratePerVideo !== '' ? { ratePerVideo: Number(customForm.ratePerVideo) } : {}),
-                    taxPercent: Number(customForm.taxPercent || 0),
-                    countMode: cfg.billingCountMode || 'completed'
+                    taxPercent: Number(genForm.taxPercent || 0),
+                    countMode: cfg.billingCountMode || 'given'
                 })
             });
             setPreview(res);
@@ -3569,6 +3570,34 @@ function PmInvoicesSection() {
         if (found) syncClientInputs(found);
     };
 
+    const toggleAutoSendOn25th = async (checked) => {
+        if (!selectedClientId || savingCfg) return;
+        setSavingCfg(true);
+        setError('');
+        setNotice('');
+        try {
+            const updated = await api(`/api/pm/clients/${selectedClientId}/billing`, {
+                method: 'PATCH',
+                body: JSON.stringify({
+                    billingDay: Number(billingCfg.billingDay || 25),
+                    ratePerVideo: Number(billingCfg.ratePerVideo || 0),
+                    manualVideoCount: billingCfg.manualVideoCount === '' ? null : Number(billingCfg.manualVideoCount),
+                    autoSendInvoice: Boolean(checked),
+                    billingCountMode: billingCfg.billingCountMode || 'given'
+                })
+            });
+            setClients((prev) => prev.map((c) => c._id === updated._id ? updated : c));
+            setBillingCfg((prev) => ({ ...prev, autoSendInvoice: updated.autoSendInvoice }));
+            setNotice(updated.autoSendInvoice
+                ? `Auto-send enabled: ${updated.name} will automatically receive the 1st–25th invoice on day ${updated.billingDay} every month.`
+                : `Auto-send paused for ${updated.name}.`);
+        } catch (e) {
+            setError(e.message);
+        } finally {
+            setSavingCfg(false);
+        }
+    };
+
     const saveClientBilling = async (event) => {
         event.preventDefault();
         if (!selectedClientId || savingCfg) return;
@@ -3583,12 +3612,12 @@ function PmInvoicesSection() {
                     ratePerVideo: Number(billingCfg.ratePerVideo || 0),
                     manualVideoCount: billingCfg.manualVideoCount === '' ? null : Number(billingCfg.manualVideoCount),
                     autoSendInvoice: Boolean(billingCfg.autoSendInvoice),
-                    billingCountMode: billingCfg.billingCountMode
+                    billingCountMode: billingCfg.billingCountMode || 'given'
                 })
             });
             setClients((prev) => prev.map((c) => c._id === updated._id ? updated : c));
             syncClientInputs(updated);
-            setNotice(`Saved billing rules for ${updated.name}: ₹${updated.ratePerVideo}/video, auto-send on day ${updated.billingDay} (${updated.autoSendInvoice ? 'ON' : 'OFF'}).`);
+            setNotice(`Saved auto-invoice settings for ${updated.name} (Day ${updated.billingDay}, ${updated.autoSendInvoice ? 'Auto-send ON' : 'OFF'}).`);
         } catch (e) {
             setError(e.message);
         } finally {
@@ -3689,10 +3718,10 @@ function PmInvoicesSection() {
     return <>
         <Header
             title="Invoices"
-            subtitle="Set per-video charges, billing day (auto-send on e.g. 25th), and generate or email monthly client invoices."
+            subtitle="Automatically collects all client projects given from 1st to 25th with quoted amounts, fills your Sample PDF, and emails on the 25th."
             action={
                 <button type="button" className="secondary" disabled={runningAuto} onClick={runAutoCheckNow}>
-                    {runningAuto ? 'Running…' : '⚡ Run Auto-Billing Check'}
+                    {runningAuto ? 'Running…' : '⚡ Send Due 25th Invoices'}
                 </button>
             }
         />
@@ -3721,8 +3750,8 @@ function PmInvoicesSection() {
                         </>
                     ) : (
                         <>
-                            <strong>Upload your Sample Invoice PDF</strong>
-                            <small>Put fields like [Number of Videos], [Client Name], [Rate Per Video], [Total Amount] inside brackets — monthly count &amp; entered details auto-fill and email as PDF.</small>
+                            <strong>Befhue Sample Invoice PDF (Active)</strong>
+                            <small>Uses your Befhue PDF invoice design automatically (Client Name, Invoice Date, 1st–25th Videos, Given Dates &amp; Total Due). Or upload a custom PDF anytime.</small>
                         </>
                     )}
                 </div>
@@ -3747,103 +3776,79 @@ function PmInvoicesSection() {
             </section>
             <div className="invoice-studio-grid">
                 <div className="invoice-controls-col">
-                    <form className="settings-card invoice-config-card" onSubmit={saveClientBilling}>
-                        <div className="settings-heading">
-                            <div className="avatar">1</div>
-                            <div>
-                                <p className="eyebrow">CLIENT BILLING RULES</p>
-                                <h2>Rate, manual count &amp; auto-send day</h2>
-                            </div>
-                        </div>
-                        <label>Select Client
-                            <select className="manager-assign-select" value={selectedClientId} onChange={(e) => handleSelectClient(e.target.value)}>
-                                {clients.map((c) => (
-                                    <option key={c._id} value={c._id}>
-                                        {c.name} ({c.email}) · ₹{c.ratePerVideo || 0}/vid · Day {c.billingDay || 25}
-                                    </option>
-                                ))}
-                            </select>
-                        </label>
-                        <div className="form-grid">
-                            <label>Per-video charge (₹)
-                                <input type="number" min="0" step="1" value={billingCfg.ratePerVideo} onChange={(e) => {
-                                    const val = e.target.value;
-                                    setBillingCfg((prev) => ({ ...prev, ratePerVideo: val }));
-                                    setGenForm((prev) => ({ ...prev, ratePerVideo: val }));
-                                }} />
-                            </label>
-                            <label>Manual video count (optional)
-                                <input type="number" min="0" step="1" placeholder="Auto from editors" value={billingCfg.manualVideoCount} onChange={(e) => {
-                                    const val = e.target.value;
-                                    setBillingCfg((prev) => ({ ...prev, manualVideoCount: val }));
-                                    setGenForm((prev) => ({ ...prev, videoCount: val }));
-                                }} />
-                            </label>
-                            <label>Auto-send day of month (1–28)
-                                <input type="number" min="1" max="28" value={billingCfg.billingDay} onChange={(e) => {
-                                    const val = Math.max(1, Math.min(28, Number(e.target.value || 25)));
-                                    setBillingCfg((prev) => ({ ...prev, billingDay: val }));
-                                    setGenForm((prev) => {
-                                        const dates = getDefaultDates(prev.monthKey, val);
-                                        return { ...prev, periodStart: dates.start, periodEnd: dates.end };
-                                    });
-                                }} />
-                            </label>
-                            <label>Video count mode
-                                <select className="manager-assign-select" value={billingCfg.billingCountMode} onChange={(e) => setBillingCfg((prev) => ({ ...prev, billingCountMode: e.target.value }))}>
-                                    <option value="delivered">Delivered + Completed videos</option>
-                                    <option value="completed">Completed (Client approved) only</option>
-                                </select>
-                            </label>
-                        </div>
-                        <label className="invoice-checkbox-row">
-                            <input type="checkbox" checked={billingCfg.autoSendInvoice} onChange={(e) => setBillingCfg((prev) => ({ ...prev, autoSendInvoice: e.target.checked }))} />
-                            <span>Automatically calculate &amp; email monthly invoice on day {billingCfg.billingDay} (9:00 AM IST)</span>
-                        </label>
-                        <button type="submit" className="secondary" disabled={savingCfg}>{savingCfg ? 'Saving…' : 'Save client billing settings ✓'}</button>
-                    </form>
-
                     <div className="settings-card invoice-config-card">
                         <div className="settings-heading">
-                            <div className="avatar">2</div>
+                            <div className="avatar">⚡</div>
                             <div>
-                                <p className="eyebrow">GENERATE INVOICE</p>
-                                <h2>Period, counts &amp; send email</h2>
+                                <p className="eyebrow">AUTO MONTHLY BILLING (1ST – 25TH)</p>
+                                <h2>Auto-collected projects &amp; send on 25th</h2>
                             </div>
                         </div>
+
                         <div className="form-grid">
-                            <label>Billing month
+                            <label>Select Client
+                                <select className="manager-assign-select" value={selectedClientId} onChange={(e) => handleSelectClient(e.target.value)}>
+                                    {clients.map((c) => (
+                                        <option key={c._id} value={c._id}>
+                                            {c.name} ({c.email})
+                                        </option>
+                                    ))}
+                                </select>
+                            </label>
+                            <label>Billing month (1st – 25th)
                                 <input type="month" value={genForm.monthKey} onChange={(e) => {
                                     const ym = e.target.value;
                                     const dates = getDefaultDates(ym, billingCfg.billingDay);
                                     setGenForm((prev) => ({ ...prev, monthKey: dates.monthKey, periodStart: dates.start, periodEnd: dates.end }));
                                 }} />
                             </label>
-                            <label>Invoice number (optional)
-                                <input placeholder="Auto e.g. INV-202612-001" value={genForm.invoiceNumber} onChange={(e) => setGenForm((prev) => ({ ...prev, invoiceNumber: e.target.value }))} />
-                            </label>
-                            <label>From date
-                                <input type="date" value={genForm.periodStart} onChange={(e) => setGenForm((prev) => ({ ...prev, periodStart: e.target.value }))} />
-                            </label>
-                            <label>To date
-                                <input type="date" value={genForm.periodEnd} onChange={(e) => setGenForm((prev) => ({ ...prev, periodEnd: e.target.value }))} />
-                            </label>
-                            <label>Videos count (auto: {preview?.autoCalculatedCount ?? 0})
-                                <input type="number" min="0" placeholder={String(preview?.autoCalculatedCount ?? 0)} value={genForm.videoCount} onChange={(e) => setGenForm((prev) => ({ ...prev, videoCount: e.target.value }))} />
-                            </label>
-                            <label>Per-video rate (₹)
-                                <input type="number" min="0" value={genForm.ratePerVideo} onChange={(e) => setGenForm((prev) => ({ ...prev, ratePerVideo: e.target.value }))} />
-                            </label>
-                            <label>Tax % (optional)
-                                <input type="number" min="0" max="100" step="0.5" value={genForm.taxPercent} onChange={(e) => setGenForm((prev) => ({ ...prev, taxPercent: e.target.value }))} />
-                            </label>
                         </div>
-                        <label>Invoice notes (optional)
-                            <textarea rows="2" placeholder="Payment instructions, UPI ID, or custom invoice note..." value={genForm.notes} onChange={(e) => setGenForm((prev) => ({ ...prev, notes: e.target.value }))} />
+
+                        <div className="invoice-auto-summary">
+                            <div>
+                                <small>TOTAL VIDEOS (1–25)</small>
+                                <strong>{preview?.videoCount ?? 0}</strong>
+                            </div>
+                            <div>
+                                <small>QUOTED TOTAL</small>
+                                <strong>{money(preview?.totalAmount || 0)}</strong>
+                            </div>
+                            <div>
+                                <small>AUTO-SEND DAY</small>
+                                <strong>{billingCfg.billingDay}th Monthly</strong>
+                            </div>
+                        </div>
+
+                        <label className="invoice-checkbox-row">
+                            <input
+                                type="checkbox"
+                                checked={billingCfg.autoSendInvoice}
+                                disabled={savingCfg}
+                                onChange={(e) => toggleAutoSendOn25th(e.target.checked)}
+                            />
+                            <span>Auto-revise Sample PDF &amp; email client every month on the {billingCfg.billingDay}th (9:00 AM IST)</span>
                         </label>
+
+                        <div className="invoice-collected-list">
+                            <small className="invoice-custom-heading">Projects collected ({genForm.periodStart} → {genForm.periodEnd})</small>
+                            {(!preview?.items || preview.items.length === 0) ? (
+                                <p className="invoice-empty-note">No projects given by this client in this 1st–25th window yet.</p>
+                            ) : (
+                                <div className="invoice-mini-items">
+                                    {preview.items.map((it, idx) => (
+                                        <div key={it.projectId || idx} className="invoice-mini-row">
+                                            <span>{idx + 1}. {it.name}</span>
+                                            <small>{formatDeadline(it.givenAt || it.deliveredAt).split(',')[0]}</small>
+                                            <strong>{money(it.amount)}</strong>
+                                        </div>
+                                    ))}
+                                </div>
+                            )}
+                        </div>
+
                         {(sampleTemplate?.customPlaceholders || []).length > 0 && (
                             <div className="invoice-custom-fields">
-                                <small className="invoice-custom-heading">Extra fields detected in your Sample PDF</small>
+                                <small className="invoice-custom-heading">Sample PDF custom fields</small>
                                 <div className="form-grid">
                                     {sampleTemplate.customPlaceholders.map((fieldKey) => (
                                         <label key={fieldKey}>{fieldKey}
@@ -3857,99 +3862,95 @@ function PmInvoicesSection() {
                                 </div>
                             </div>
                         )}
+
+                        <details className="invoice-advanced-details">
+                            <summary>Optional overrides (notes, custom rate, manual count, dates)</summary>
+                            <form className="invoice-advanced-body" onSubmit={saveClientBilling}>
+                                <div className="form-grid">
+                                    <label>Project source
+                                        <select className="manager-assign-select" value={billingCfg.billingCountMode} onChange={(e) => setBillingCfg((prev) => ({ ...prev, billingCountMode: e.target.value }))}>
+                                            <option value="given">All projects given (1st–25th) · Quoted amounts</option>
+                                            <option value="delivered">Delivered + Completed only</option>
+                                            <option value="completed">Client Approved only</option>
+                                        </select>
+                                    </label>
+                                    <label>Auto-send day (1–28)
+                                        <input type="number" min="1" max="28" value={billingCfg.billingDay} onChange={(e) => {
+                                            const val = Math.max(1, Math.min(28, Number(e.target.value || 25)));
+                                            setBillingCfg((prev) => ({ ...prev, billingDay: val }));
+                                            setGenForm((prev) => {
+                                                const dates = getDefaultDates(prev.monthKey, val);
+                                                return { ...prev, periodStart: dates.start, periodEnd: dates.end };
+                                            });
+                                        }} />
+                                    </label>
+                                    <label>From date
+                                        <input type="date" value={genForm.periodStart} onChange={(e) => setGenForm((prev) => ({ ...prev, periodStart: e.target.value }))} />
+                                    </label>
+                                    <label>To date
+                                        <input type="date" value={genForm.periodEnd} onChange={(e) => setGenForm((prev) => ({ ...prev, periodEnd: e.target.value }))} />
+                                    </label>
+                                    <label>Override video count
+                                        <input type="number" min="0" placeholder={`Auto (${preview?.autoCalculatedCount ?? 0})`} value={genForm.videoCount} onChange={(e) => {
+                                            const val = e.target.value;
+                                            setBillingCfg((prev) => ({ ...prev, manualVideoCount: val }));
+                                            setGenForm((prev) => ({ ...prev, videoCount: val }));
+                                        }} />
+                                    </label>
+                                    <label>Override rate / video (₹)
+                                        <input type="number" min="0" placeholder="Use quoted project amounts" value={genForm.ratePerVideo} onChange={(e) => {
+                                            const val = e.target.value;
+                                            setBillingCfg((prev) => ({ ...prev, ratePerVideo: val || 0 }));
+                                            setGenForm((prev) => ({ ...prev, ratePerVideo: val }));
+                                        }} />
+                                    </label>
+                                    <label>Invoice # (optional)
+                                        <input placeholder="Auto e.g. INV-202612-001" value={genForm.invoiceNumber} onChange={(e) => setGenForm((prev) => ({ ...prev, invoiceNumber: e.target.value }))} />
+                                    </label>
+                                    <label>Tax %
+                                        <input type="number" min="0" max="100" step="0.5" value={genForm.taxPercent} onChange={(e) => setGenForm((prev) => ({ ...prev, taxPercent: e.target.value }))} />
+                                    </label>
+                                </div>
+                                <label>Invoice notes (optional)
+                                    <textarea rows="2" placeholder="Payment instructions or UPI ID..." value={genForm.notes} onChange={(e) => setGenForm((prev) => ({ ...prev, notes: e.target.value }))} />
+                                </label>
+                                <button type="submit" className="secondary compact" disabled={savingCfg}>{savingCfg ? 'Saving…' : 'Save default overrides'}</button>
+                            </form>
+                        </details>
+
                         <div className="settings-actions">
                             <button type="button" className="secondary" disabled={submittingInv} onClick={() => generateInvoice(false)}>Save Draft</button>
                             <button type="button" className="primary" disabled={submittingInv} onClick={() => generateInvoice(true)}>
-                                {submittingInv ? 'Generating…' : 'Generate & Email Client →'}
+                                {submittingInv ? 'Sending…' : 'Send Invoice to Client →'}
                             </button>
                         </div>
                     </div>
                 </div>
 
                 <aside className="invoice-preview-col">
-                    {sampleTemplate ? (
-                        <div className="invoice-preview-paper invoice-pdf-preview-card">
-                            <div className="invoice-paper-head">
-                                <div>
-                                    <p className="eyebrow">FILLED SAMPLE PDF PREVIEW</p>
-                                    <strong>{sampleTemplate.name}</strong>
-                                </div>
-                                <div className="invoice-paper-meta">
-                                    <span>{preview?.videoCount ?? 0} video(s)</span>
-                                    <small>{money(preview?.totalAmount || 0)}</small>
-                                </div>
-                            </div>
-                            {pdfPreviewUrl ? (
-                                <iframe className="invoice-pdf-frame" src={`${pdfPreviewUrl}#toolbar=0&navpanes=0`} title="Live filled sample invoice PDF preview" />
-                            ) : (
-                                <div className="empty">{loadingPdfPreview ? 'Rendering filled PDF preview…' : 'Preparing PDF preview…'}</div>
-                            )}
-                            <div className="invoice-paper-actions">
-                                {pdfPreviewUrl && (
-                                    <a className="secondary compact" href={pdfPreviewUrl} download={`Invoice-${genForm.invoiceNumber || 'Draft'}.pdf`} style={{ textDecoration: 'none' }}>⬇ Download Draft PDF</a>
-                                )}
-                                <small>{loadingPdfPreview ? 'Updating PDF with latest edits…' : 'Client receives this exact filled PDF when emailed.'}</small>
-                            </div>
-                        </div>
-                    ) : (
-                    <div className="invoice-preview-paper">
+                    <div className="invoice-preview-paper invoice-pdf-preview-card">
                         <div className="invoice-paper-head">
                             <div>
-                                <BrandLogo compact />
-                                <small className="invoice-paper-sub">Monthly Video Editing Invoice</small>
+                                <p className="eyebrow">LIVE INVOICE PDF PREVIEW</p>
+                                <strong>{sampleTemplate ? sampleTemplate.name : 'Befhue Standard Invoice'}</strong>
                             </div>
                             <div className="invoice-paper-meta">
-                                <strong>INVOICE</strong>
-                                <span>{genForm.invoiceNumber || 'AUTO-NUMBER'}</span>
-                                <small>{genForm.periodStart} → {genForm.periodEnd}</small>
-                            </div>
-                        </div>
-
-                        <div className="invoice-billed-box">
-                            <div>
-                                <small>BILLED TO</small>
-                                <strong>{preview?.clientName || 'Client'}</strong>
-                                <p>{preview?.clientEmail || ''}</p>
-                            </div>
-                            <div className="invoice-summary-pills">
                                 <span>{preview?.videoCount ?? 0} video(s)</span>
-                                <span>{Number(preview?.ratePerVideo || 0) > 0 ? `${money(preview.ratePerVideo)} / video` : 'Per-project pricing'}</span>
+                                <small>{money(preview?.totalAmount || 0)}</small>
                             </div>
                         </div>
-
-                        <div className="invoice-items-table">
-                            <table>
-                                <thead><tr><th>Video / Project</th><th>Editor</th><th>Status</th><th>Amount</th></tr></thead>
-                                <tbody>
-                                    {(!preview?.items || preview.items.length === 0) ? (
-                                        <tr><td colSpan="3">Monthly video editing ({preview?.videoCount ?? 0} video(s))</td><td>{money(preview?.subtotal || 0)}</td></tr>
-                                    ) : preview.items.map((it, idx) => (
-                                        <tr key={it.projectId || idx}>
-                                            <td>{idx + 1}. {it.name}</td>
-                                            <td>{it.editorName || '—'}</td>
-                                            <td>{statusLabel(it.status)}</td>
-                                            <td>{money(it.amount)}</td>
-                                        </tr>
-                                    ))}
-                                </tbody>
-                            </table>
-                        </div>
-
-                        <div className="invoice-totals-box">
-                            <div><span>Videos count</span><strong>{preview?.videoCount ?? 0}</strong></div>
-                            <div><span>Subtotal</span><strong>{money(preview?.subtotal || 0)}</strong></div>
-                            {Number(preview?.taxPercent || 0) > 0 && <div><span>Tax ({preview.taxPercent}%)</span><strong>{money((preview?.totalAmount || 0) - (preview?.subtotal || 0))}</strong></div>}
-                            <div className="invoice-grand-total"><span>Total Amount</span><strong>{money(preview?.totalAmount || 0)}</strong></div>
-                        </div>
-
-                        {genForm.notes && <p className="invoice-paper-notes"><strong>Notes:</strong> {genForm.notes}</p>}
-
+                        {pdfPreviewUrl ? (
+                            <iframe className="invoice-pdf-frame" src={`${pdfPreviewUrl}#toolbar=0&navpanes=0`} title="Live filled sample invoice PDF preview" />
+                        ) : (
+                            <div className="empty">{loadingPdfPreview ? 'Rendering Befhue PDF preview…' : 'Preparing PDF preview…'}</div>
+                        )}
                         <div className="invoice-paper-actions">
-                            <button type="button" className="secondary compact" onClick={() => window.print()}>🖨 Print / Save PDF</button>
-                            <small>Upload your Sample PDF above to auto-fill it with these details.</small>
+                            {pdfPreviewUrl && (
+                                <a className="secondary compact" href={pdfPreviewUrl} download={`Invoice-${genForm.invoiceNumber || 'Draft'}.pdf`} style={{ textDecoration: 'none' }}>⬇ Download Draft PDF</a>
+                            )}
+                            <small>{loadingPdfPreview ? 'Updating PDF with latest edits…' : 'Client receives this exact filled PDF when emailed.'}</small>
                         </div>
                     </div>
-                    )}
                 </aside>
             </div>
             </>
@@ -3980,9 +3981,7 @@ function PmInvoicesSection() {
                                 <td>
                                     <div className="table-actions">
                                         <button type="button" className="secondary compact" onClick={() => setPreviewModalInvoice(inv)}>View</button>
-                                        {sampleTemplate && (
-                                            <button type="button" className="secondary compact" onClick={() => downloadInvoicePdf(inv, false)}>PDF</button>
-                                        )}
+                                        <button type="button" className="secondary compact" onClick={() => downloadInvoicePdf(inv, false)}>PDF</button>
                                         <button type="button" className="secondary compact" disabled={sendingId === inv._id} onClick={() => resendInvoice(inv)}>
                                             {sendingId === inv._id ? 'Sending…' : inv.sentAt ? 'Resend' : 'Send Mail'}
                                         </button>
@@ -4021,12 +4020,12 @@ function PmInvoicesSection() {
                     </div>
                     <div className="invoice-items-table">
                         <table>
-                            <thead><tr><th>Video / Project</th><th>Editor</th><th>Status</th><th>Amount</th></tr></thead>
+                            <thead><tr><th>Video / Project</th><th>Given Date</th><th>Status</th><th>Amount</th></tr></thead>
                             <tbody>
                                 {(previewModalInvoice.items || []).map((it, idx) => (
                                     <tr key={idx}>
                                         <td>{idx + 1}. {it.name}</td>
-                                        <td>{it.editorName || '—'}</td>
+                                        <td>{formatDeadline(it.givenAt || it.deliveredAt).split(',')[0]}</td>
                                         <td>{statusLabel(it.status)}</td>
                                         <td>{money(it.amount)}</td>
                                     </tr>
@@ -4035,9 +4034,7 @@ function PmInvoicesSection() {
                         </table>
                     </div>
                     <div className="payout-dialog-actions">
-                        {sampleTemplate && (
-                            <button type="button" className="secondary" onClick={() => downloadInvoicePdf(previewModalInvoice, false)}>⬇ Download Sample PDF</button>
-                        )}
+                        <button type="button" className="secondary" onClick={() => downloadInvoicePdf(previewModalInvoice, false)}>⬇ Download PDF</button>
                         <button type="button" className="secondary" onClick={() => window.print()}>🖨 Print</button>
                         <button type="button" className="primary" onClick={() => setPreviewModalInvoice(null)}>Close</button>
                     </div>
