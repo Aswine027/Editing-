@@ -803,7 +803,64 @@ function VideoEditingBackdrop() {
     );
 }
 
-function Shell({ user, onLogout, page, onNavigate, dark, onToggleTheme, onSwitchRole, switchingRole, children }) {
+function getDesktopNotificationPermission() {
+    if (typeof window === 'undefined' || !('Notification' in window)) return 'unsupported';
+    return Notification.permission;
+}
+
+async function showNativeDesktopNotification(notif, onNavigate) {
+    if (typeof window === 'undefined' || !('Notification' in window) || Notification.permission !== 'granted') return;
+    const title = notif?.title || 'befhue. Update';
+    const route = String(notif?.route || 'dashboard').replace(/^#\/?/, '') || 'dashboard';
+    const options = {
+        body: notif?.body || '',
+        icon: '/befhue-logo.png',
+        badge: '/befhue-logo.png',
+        tag: `befhue-${notif?._id || notif?.type || Date.now()}`,
+        data: { route, projectId: notif?.projectId || '' },
+        renotify: false
+    };
+    try {
+        if ('serviceWorker' in navigator) {
+            const reg = await Promise.race([
+                navigator.serviceWorker.ready,
+                new Promise((resolve) => setTimeout(() => resolve(null), 600))
+            ]);
+            if (reg?.showNotification) {
+                await reg.showNotification(title, options);
+                return;
+            }
+        }
+        const nativeNotif = new Notification(title, options);
+        nativeNotif.onclick = () => {
+            try { window.focus(); } catch { /* ignore focus errors */ }
+            if (onNavigate) onNavigate(route);
+            nativeNotif.close();
+        };
+    } catch {
+        /* ignore OS notification delivery errors */
+    }
+}
+
+function notifTypeIcon(type) {
+    if (type === 'project_uploaded') return '⬆';
+    if (type === 'review_submitted') return '🎬';
+    if (type === 'client_approved') return '✓';
+    if (type === 'client_rework') return '↺';
+    return '🔔';
+}
+
+function formatNotifTime(dateStr) {
+    if (!dateStr) return '';
+    const diffSec = Math.max(0, Math.floor((Date.now() - new Date(dateStr).getTime()) / 1000));
+    if (diffSec < 60) return 'Just now';
+    if (diffSec < 3600) return `${Math.floor(diffSec / 60)}m ago`;
+    if (diffSec < 86400) return `${Math.floor(diffSec / 3600)}h ago`;
+    return new Date(dateStr).toLocaleDateString('en-IN', { day: 'numeric', month: 'short' });
+}
+
+function Shell({ user, onLogout, page, onNavigate, onSwitchRole, switchingRole, notifications = [], unreadNotifCount = 0, toastAlerts = [], onDismissToast, notifPermission = 'default', onRequestDesktopPermission, onMarkNotificationsRead, children }) {
+    const [notifOpen, setNotifOpen] = useState(false);
     const items = user.role === 'admin'
         ? [['dashboard', '◫', 'Dashboard', 'Home'], ['projects', '▣', 'Projects', 'Projects'], ['review', '✓', 'Review queue', 'Reviews'], ['users', '♙', 'Users', 'Users'], ['payments', '₹', 'Payments', 'Payments'], ['settings', '⚙', 'Admin details', 'Admins']]
         : user.role === 'project_manager'
@@ -813,6 +870,16 @@ function Shell({ user, onLogout, page, onNavigate, dark, onToggleTheme, onSwitch
                 : [['dashboard', '◫', 'Dashboard', 'Home'], ['upload', '⬆', 'Upload video', 'Upload'], ['projects', '▣', 'My projects', 'Projects'], ['review', '✓', 'Review queue', 'Reviews'], ['chat', '💬', 'Messages', 'Chat'], ['payments', '₹', 'Payments', 'Payments'], ['settings', '⚙', 'My details', 'Details']];
     const roleShort = getRoleOption(user.role).shortLabel;
     const allowedRoles = Array.isArray(user.allowedRoles) && user.allowedRoles.length > 1 ? user.allowedRoles : [];
+    const toggleDrawer = () => {
+        const next = !notifOpen;
+        setNotifOpen(next);
+        if (next && unreadNotifCount > 0 && onMarkNotificationsRead) onMarkNotificationsRead();
+    };
+    const openNotifTarget = (notif) => {
+        setNotifOpen(false);
+        if (unreadNotifCount > 0 && onMarkNotificationsRead) onMarkNotificationsRead();
+        if (notif?.route) onNavigate(notif.route);
+    };
     return <div className="app-shell is-admin-glass-shell">
         <VideoEditingBackdrop />
         <aside className="sidebar"><div className="brand"><BrandLogo compact /></div>
@@ -841,7 +908,14 @@ function Shell({ user, onLogout, page, onNavigate, dark, onToggleTheme, onSwitch
                     <em className="nav-label-short">{shortLabel}</em>
                 </button>
             ))}</nav>
-            <div className="sidebar-bottom"><button className="theme-button" onClick={onToggleTheme}>{dark ? '☀' : '◐'} <span>{dark ? 'Light mode' : 'Dark mode'}</span></button><div className="profile"><div className="avatar">{user.name?.charAt(0)}</div><div><strong>{user.name}</strong><small>{roleShort}</small></div><button onClick={onLogout}>↪</button></div></div>
+            <div className="sidebar-bottom">
+                <button type="button" className={`notif-sidebar-btn ${notifOpen ? 'active' : ''}`} onClick={toggleDrawer}>
+                    <span>🔔</span>
+                    <em>Alerts</em>
+                    {unreadNotifCount > 0 ? <strong className="notif-unread-badge">{unreadNotifCount > 9 ? '9+' : unreadNotifCount}</strong> : (notifPermission === 'default' && <small className="notif-enable-pill">Enable</small>)}
+                </button>
+                <div className="profile"><div className="avatar">{user.name?.charAt(0)}</div><div><strong>{user.name}</strong><small>{roleShort}</small></div><button onClick={onLogout}>↪</button></div>
+            </div>
         </aside><main className="main">
             <div className="mobile-topbar">
                 <div className="mobile-topbar-brand">
@@ -851,10 +925,72 @@ function Shell({ user, onLogout, page, onNavigate, dark, onToggleTheme, onSwitch
                     </div>
                 </div>
                 <div className="mobile-topbar-actions">
-                    <button type="button" className="mobile-icon-btn" aria-label="Toggle theme" onClick={onToggleTheme}>{dark ? '☀' : '◐'}</button>
+                    <button type="button" className="mobile-icon-btn mobile-notif-btn" aria-label="Notifications" onClick={toggleDrawer}>
+                        🔔
+                        {unreadNotifCount > 0 && <span className="mobile-notif-dot">{unreadNotifCount > 9 ? '9+' : unreadNotifCount}</span>}
+                    </button>
                     <button type="button" className="mobile-icon-btn" aria-label="Sign out" onClick={onLogout}>↪</button>
                 </div>
             </div>
+            {notifPermission === 'default' && (
+                <div className="notif-enable-banner">
+                    <div>
+                        <strong>Enable laptop desktop alerts</strong>
+                        <small>Get instant OS notifications for new client uploads, editor reviews, approvals &amp; reworks.</small>
+                    </div>
+                    <button type="button" className="primary compact" onClick={onRequestDesktopPermission}>Allow desktop alerts</button>
+                </div>
+            )}
+            {notifOpen && (
+                <section className="notif-drawer" aria-label="Notifications">
+                    <div className="notif-drawer-head">
+                        <div>
+                            <p className="eyebrow">DESKTOP &amp; WORKSPACE ALERTS</p>
+                            <h3>Notifications ({notifications.length})</h3>
+                        </div>
+                        <div className="notif-drawer-actions">
+                            {unreadNotifCount > 0 && <button type="button" className="secondary compact" onClick={onMarkNotificationsRead}>Mark read</button>}
+                            <button type="button" className="payout-close" onClick={() => setNotifOpen(false)}>×</button>
+                        </div>
+                    </div>
+                    <div className="notif-perm-strip">
+                        {notifPermission === 'granted' && <span className="notif-perm-ok">✓ Laptop notifications active</span>}
+                        {notifPermission === 'default' && <button type="button" className="primary compact" onClick={onRequestDesktopPermission}>🔔 Turn on laptop notifications</button>}
+                        {notifPermission === 'denied' && <small className="notif-perm-blocked">Notifications are blocked in browser site settings — allow them to receive laptop popups.</small>}
+                        {notifPermission === 'unsupported' && <small className="notif-perm-blocked">This browser does not support desktop notifications.</small>}
+                    </div>
+                    <div className="notif-drawer-list">
+                        {notifications.length === 0 ? (
+                            <p className="notif-empty">No notifications yet. Activity for uploads, reviews, approvals, and reworks will appear here.</p>
+                        ) : notifications.map((n) => (
+                            <button key={n._id} type="button" className={`notif-item ${!n.read ? 'is-unread' : ''}`} onClick={() => openNotifTarget(n)}>
+                                <span className="notif-item-icon">{notifTypeIcon(n.type)}</span>
+                                <div className="notif-item-copy">
+                                    <strong>{n.title}</strong>
+                                    <p>{n.body}</p>
+                                    <small>{formatNotifTime(n.createdAt)}</small>
+                                </div>
+                            </button>
+                        ))}
+                    </div>
+                </section>
+            )}
+            {toastAlerts.length > 0 && (
+                <div className="notif-toast-stack" aria-live="polite">
+                    {toastAlerts.map((t) => (
+                        <div key={t._id} className="notif-toast">
+                            <button type="button" className="notif-toast-body" onClick={() => { if (onDismissToast) onDismissToast(t._id); openNotifTarget(t); }}>
+                                <span className="notif-item-icon">{notifTypeIcon(t.type)}</span>
+                                <div>
+                                    <strong>{t.title}</strong>
+                                    <p>{t.body}</p>
+                                </div>
+                            </button>
+                            <button type="button" className="notif-toast-close" aria-label="Dismiss notification" onClick={() => onDismissToast && onDismissToast(t._id)}>×</button>
+                        </div>
+                    ))}
+                </div>
+            )}
             {allowedRoles.length > 1 && onSwitchRole && (
                 <div className="mobile-workspace-switcher" aria-label="Switch workspace">
                     {allowedRoles.map((r) => (
@@ -5683,11 +5819,28 @@ export default function App() {
     const [inviteToken, setInviteToken] = useState(() => getInviteTokenFromHash());
     const [busy, setBusy] = useState(false);
     const [switchingRole, setSwitchingRole] = useState(false);
-    const [dark, setDark] = useState(() => { try { return localStorage.getItem('frameflow_theme') === 'dark'; } catch { return false; } });
+    const [notifications, setNotifications] = useState([]);
+    const [unreadNotifCount, setUnreadNotifCount] = useState(0);
+    const [toastAlerts, setToastAlerts] = useState([]);
+    const [notifPermission, setNotifPermission] = useState(() => getDesktopNotificationPermission());
+    const seenNotifIdsRef = useRef(new Set());
+    const notifBootstrappedKeyRef = useRef('');
+    const navigate = (next) => { setPage(next); window.location.hash = `/${next}` };
     useEffect(() => {
         const onHashChange = () => setInviteToken(getInviteTokenFromHash());
         window.addEventListener('hashchange', onHashChange);
         return () => window.removeEventListener('hashchange', onHashChange);
+    }, []);
+    useEffect(() => {
+        if (typeof window === 'undefined' || !('serviceWorker' in navigator)) return undefined;
+        navigator.serviceWorker.register('/sw.js').catch(() => undefined);
+        const onSwMessage = (event) => {
+            if (event?.data?.type === 'befhue:navigate' && event.data.route) {
+                navigate(event.data.route);
+            }
+        };
+        navigator.serviceWorker.addEventListener('message', onSwMessage);
+        return () => navigator.serviceWorker.removeEventListener('message', onSwMessage);
     }, []);
     useEffect(() => {
         if (!user || !localStorage.getItem('frameflow_token')) return;
@@ -5709,10 +5862,90 @@ export default function App() {
         }).catch(() => undefined);
     }, []);
     useEffect(() => {
-        document.documentElement.classList.toggle('dark', dark);
-        document.body.classList.toggle('dark', dark);
-        try { localStorage.setItem('frameflow_theme', dark ? 'dark' : 'light'); } catch { /* ignore storage errors */ }
-    }, [dark]);
+        if (!user?.id || !user?.role || !localStorage.getItem('frameflow_token')) {
+            setNotifications([]);
+            setUnreadNotifCount(0);
+            setToastAlerts([]);
+            notifBootstrappedKeyRef.current = '';
+            seenNotifIdsRef.current = new Set();
+            return undefined;
+        }
+        let cancelled = false;
+        const sessionKey = `${user.id}:${user.role}`;
+        const pollNotifications = async () => {
+            try {
+                const data = await api('/api/notifications');
+                if (cancelled || !data) return;
+                const list = Array.isArray(data.notifications) ? data.notifications : [];
+                setNotifications(list);
+                setUnreadNotifCount(Number(data.unreadCount || 0));
+                if (notifBootstrappedKeyRef.current !== sessionKey) {
+                    const seeded = new Set();
+                    for (const item of list) seeded.add(String(item._id));
+                    seenNotifIdsRef.current = seeded;
+                    notifBootstrappedKeyRef.current = sessionKey;
+                    return;
+                }
+                const fresh = [];
+                for (const item of list) {
+                    const idStr = String(item._id);
+                    if (!seenNotifIdsRef.current.has(idStr)) {
+                        seenNotifIdsRef.current.add(idStr);
+                        fresh.push(item);
+                    }
+                }
+                if (fresh.length > 0) {
+                    setToastAlerts((prev) => [...fresh, ...prev].slice(0, 4));
+                    for (const item of fresh) {
+                        showNativeDesktopNotification(item, navigate);
+                        setTimeout(() => {
+                            setToastAlerts((prev) => prev.filter((x) => String(x._id) !== String(item._id)));
+                        }, 8500);
+                    }
+                }
+            } catch {
+                /* ignore transient poll error */
+            }
+        };
+        pollNotifications();
+        const timer = setInterval(pollNotifications, 4000);
+        return () => {
+            cancelled = true;
+            clearInterval(timer);
+        };
+    }, [user?.id, user?.role]);
+    const requestDesktopPermission = async () => {
+        if (typeof window === 'undefined' || !('Notification' in window)) return;
+        try {
+            const perm = await Notification.requestPermission();
+            setNotifPermission(perm);
+            if (perm === 'granted') {
+                await showNativeDesktopNotification({
+                    _id: `enabled-${Date.now()}`,
+                    title: 'befhue. Laptop Alerts Enabled',
+                    body: 'You will now get laptop notifications for uploads, editor reviews, approvals & reworks.',
+                    route: defaultPageForRole(user?.role)
+                }, navigate);
+            }
+        } catch {
+            setNotifPermission(getDesktopNotificationPermission());
+        }
+    };
+    const markNotificationsRead = async () => {
+        setUnreadNotifCount(0);
+        setNotifications((prev) => prev.map((n) => ({ ...n, read: true })));
+        try {
+            await api('/api/notifications/read-all', { method: 'POST' });
+        } catch {
+            /* ignore transient read error */
+        }
+    };
+    const dismissToast = (id) => setToastAlerts((prev) => prev.filter((item) => String(item._id) !== String(id)));
+    useEffect(() => {
+        document.documentElement.classList.add('dark');
+        document.body.classList.add('dark');
+        try { localStorage.setItem('frameflow_theme', 'dark'); } catch { /* ignore storage errors */ }
+    }, []);
     useEffect(() => {
         if (inviteToken || !user?.role) return;
         const allowed = ALLOWED_PAGES_BY_ROLE[user.role] || ['dashboard'];
@@ -5722,7 +5955,6 @@ export default function App() {
             window.location.hash = `/${fallback}`;
         }
     }, [user, page, inviteToken]);
-    const navigate = (next) => { setPage(next); window.location.hash = `/${next}` };
     const logout = () => { localStorage.removeItem('frameflow_token'); localStorage.removeItem('frameflow_user'); setUser(null) };
     const switchRole = async (nextRole) => {
         if (switchingRole || !nextRole || nextRole === user?.role) return;
@@ -5771,7 +6003,7 @@ export default function App() {
         />;
     }
     if (!user) return <Login onLogin={(next) => { const startPage = defaultPageForRole(next.role); setUser(next); setPage(startPage); window.location.hash = `/${startPage}`; }} />;
-    return <Shell user={user} onLogout={logout} page={page} onNavigate={navigate} dark={dark} onToggleTheme={() => setDark((prev) => !prev)} onSwitchRole={switchRole} switchingRole={switchingRole}>
+    return <Shell user={user} onLogout={logout} page={page} onNavigate={navigate} onSwitchRole={switchRole} switchingRole={switchingRole} notifications={notifications} unreadNotifCount={unreadNotifCount} toastAlerts={toastAlerts} onDismissToast={dismissToast} notifPermission={notifPermission} onRequestDesktopPermission={requestDesktopPermission} onMarkNotificationsRead={markNotificationsRead}>
         {busy && <div className="busy">Working…</div>}
         {user.role === 'admin' && <AdminView onBusy={setBusy} page={page} user={user} onUserUpdate={setUser} onNavigate={navigate} />}
         {user.role === 'project_manager' && <ProjectManagerView onBusy={setBusy} page={page} user={user} onUserUpdate={setUser} onNavigate={navigate} />}

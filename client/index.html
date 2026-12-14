@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="en">
+<html lang="en" class="dark">
 
 <head>
     <meta charset="UTF-8" />
@@ -9,8 +9,8 @@
     <title>befhue. — Workspace</title>
 </head>
 
-<body>
-    <script>try{if(localStorage.getItem('frameflow_theme')==='dark')document.body.classList.add('dark')}catch{}</script>
+<body class="dark">
+    <script>document.documentElement.classList.add('dark');document.body.classList.add('dark');try{localStorage.setItem('frameflow_theme','dark')}catch{}</script>
     <div id="root"></div>
     <script type="module" src="/src/main.jsx"></script>
 </body>

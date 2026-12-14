@@ -9,7 +9,7 @@ import cron from 'node-cron';
 import path from 'path';
 import fs from 'fs';
 import crypto from 'crypto';
-import { User, PendingSignup, Project, Submission, WalletTransaction, Payout, ProjectMessage, UserInvite, ClientPayment, MonthlyStat, DirectMessage, Invoice, InvoiceTemplate } from './models.js';
+import { User, PendingSignup, Project, Submission, WalletTransaction, Payout, ProjectMessage, UserInvite, ClientPayment, MonthlyStat, DirectMessage, Invoice, InvoiceTemplate, AppNotification } from './models.js';
 import { sendEmail, sendWhatsApp, mailTransport, buildWelcomeEmail, buildNewProjectEmail, buildBrandedEmail, buildInvoiceEmailHtml, buildInvoiceEmailText } from './notifications.js';
 import { extractPdfPlaceholders, fillSamplePdfTemplate, buildBefhueInvoicePdf, isKnownInvoiceKey } from './invoicePdf.js';
 
@@ -840,6 +840,46 @@ app.get('/api/projects', auth(VALID_ROLES), async (req, res) => {
     res.json(projects);
 });
 
+const resolveManagerAndAdminTargets = async (assignedManagerId = null) => {
+    const [admins, managers] = await Promise.all([
+        User.find({ active: true, $or: [{ role: 'admin' }, { allowedRoles: 'admin' }] }).select('_id').lean(),
+        assignedManagerId
+            ? User.find({ active: true, $or: [{ _id: assignedManagerId }, { allowedRoles: 'project_manager' }] }).select('_id').lean()
+            : User.find({ active: true, $or: [{ role: 'project_manager' }, { allowedRoles: 'project_manager' }] }).select('_id').lean()
+    ]);
+    return [
+        ...admins.map((a) => ({ userId: a._id, role: 'admin' })),
+        ...managers.map((m) => ({ userId: m._id, role: 'project_manager' }))
+    ];
+};
+
+const createDesktopNotifications = async (targets, { type, title, body, route = '#/dashboard', projectId = null }) => {
+    try {
+        const seen = new Set();
+        const docs = [];
+        for (const t of targets) {
+            if (!t?.userId || !t?.role) continue;
+            const key = `${String(t.userId)}:${t.role}`;
+            if (seen.has(key)) continue;
+            seen.add(key);
+            docs.push({
+                recipient: t.userId,
+                recipientRole: t.role,
+                type,
+                title,
+                body,
+                route: t.route || route,
+                projectId
+            });
+        }
+        if (docs.length > 0) {
+            await AppNotification.insertMany(docs);
+        }
+    } catch (err) {
+        console.error('Desktop notification insert warning:', err?.message || err);
+    }
+};
+
 app.get('/api/projects/:id', auth(VALID_ROLES), async (req, res) => {
     const project = await Project.findById(req.params.id)
         .populate('assignedEditor', 'name email')
@@ -975,6 +1015,21 @@ app.post('/api/projects', auth(['admin', 'client']), upload.single('briefVoice')
             .populate('assignedEditor', 'name email')
             .populate('eligibleEditors', 'name email')
             .populate('createdBy', 'name email');
+
+        const monitorTargets = await resolveManagerAndAdminTargets(project.assignedManager);
+        const editorTargets = editors.map((ed) => ({
+            userId: ed._id,
+            role: 'editor',
+            route: autoAssignedEditorId && String(autoAssignedEditorId) === String(ed._id) ? '#/projects' : '#/marketplace'
+        }));
+        await createDesktopNotifications([...editorTargets, ...monitorTargets], {
+            type: 'project_uploaded',
+            title: 'New Video Uploaded',
+            body: `${project.clientName} uploaded "${project.name}" (Due: ${deadlineLabel})`,
+            route: '#/projects',
+            projectId: project._id
+        });
+
         res.status(201).json(populatedProject);
     } catch (error) { next(error); }
 });
@@ -1102,9 +1157,18 @@ app.post('/api/projects/:id/submissions', auth(['editor']), async (req, res, nex
         });
         const recipientEmail = projectClient?.role === 'client' ? projectClient.email : null;
         const recipientPhone = projectClient?.role === 'client' ? projectClient.phone : null;
+        const monitorTargets = await resolveManagerAndAdminTargets(project.assignedManager);
+        const clientTargets = projectClient ? [{ userId: projectClient._id, role: 'client', route: '#/review' }] : [];
         await Promise.allSettled([
             ...(recipientEmail ? [sendEmail(recipientEmail, `Ready for review: ${project.name}`, mailText, mailHtml)] : []),
-            ...(recipientPhone ? [sendWhatsApp(recipientPhone, `befhue.: ${editorLabel} uploaded "${project.name}" to your Review Queue. Link: ${finalLink}`)] : [])
+            ...(recipientPhone ? [sendWhatsApp(recipientPhone, `befhue.: ${editorLabel} uploaded "${project.name}" to your Review Queue. Link: ${finalLink}`)] : []),
+            createDesktopNotifications([...clientTargets, ...monitorTargets], {
+                type: 'review_submitted',
+                title: 'Video Ready for Review',
+                body: `${editorLabel} uploaded "${project.name}" for review`,
+                route: '#/review',
+                projectId: project._id
+            })
         ]);
 
         res.status(201).json(submission);
@@ -1192,6 +1256,15 @@ app.post('/api/projects/:id/client-approve', auth(['admin', 'project_manager', '
                 ? WalletTransaction.create({ editor: project.assignedEditor, project: project._id, amount: project.amount, type: 'credit' })
                 : Promise.resolve()
         ]);
+        const approveMonitors = await resolveManagerAndAdminTargets(project.assignedManager);
+        const approveEditorTarget = project.assignedEditor ? [{ userId: project.assignedEditor, role: 'editor', route: '#/projects' }] : [];
+        await createDesktopNotifications([...approveEditorTarget, ...approveMonitors], {
+            type: 'client_approved',
+            title: 'Video Approved by Client',
+            body: `${project.clientName} approved "${project.name}"`,
+            route: '#/projects',
+            projectId: project._id
+        });
         res.json(project);
     } catch (error) { next(error); }
 });
@@ -1244,6 +1317,15 @@ app.post('/api/projects/:id/client-rework', auth(['client']), upload.single('voi
                 sendWhatsApp(project.assignedEditor?.phone, `Client requested rework for ${project.name}: ${noteText}`)
             ]);
         }
+        const reworkMonitors = await resolveManagerAndAdminTargets(project.assignedManager);
+        const reworkEditorTarget = project.assignedEditor?._id ? [{ userId: project.assignedEditor._id, role: 'editor', route: '#/projects' }] : [];
+        await createDesktopNotifications([...reworkEditorTarget, ...reworkMonitors], {
+            type: 'client_rework',
+            title: 'Rework Requested by Client',
+            body: `${project.clientName} requested rework on "${project.name}"${text ? `: ${text.slice(0, 80)}` : ''}`,
+            route: '#/projects',
+            projectId: project._id
+        });
 
         res.status(201).json({ project, message: populatedMsg });
     } catch (error) { next(error); }
@@ -2389,6 +2471,23 @@ app.post('/api/projects/:id/messages', auth(VALID_ROLES), upload.single('voiceNo
         voiceNoteUrl
     });
     res.status(201).json(await ProjectMessage.findById(message._id).populate('sender', 'name role'));
+});
+
+app.get('/api/notifications', auth(VALID_ROLES), async (req, res) => {
+    const query = { recipient: req.user.id, recipientRole: req.user.role };
+    const [notifications, unreadCount] = await Promise.all([
+        AppNotification.find(query).sort({ createdAt: -1 }).limit(30).lean(),
+        AppNotification.countDocuments({ ...query, read: false })
+    ]);
+    res.json({ notifications, unreadCount });
+});
+
+app.post('/api/notifications/read-all', auth(VALID_ROLES), async (req, res) => {
+    await AppNotification.updateMany(
+        { recipient: req.user.id, recipientRole: req.user.role, read: false },
+        { read: true }
+    );
+    res.json({ ok: true });
 });
 
 app.delete('/api/projects/:id', auth(['admin', 'project_manager']), async (req, res) => {

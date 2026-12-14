@@ -205,6 +205,20 @@ const invoiceTemplateSchema = new mongoose.Schema({
     uploadedBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User', default: null }
 }, { timestamps: true });
 
+const appNotificationSchema = new mongoose.Schema({
+    recipient: { type: mongoose.Schema.Types.ObjectId, ref: 'User', required: true, index: true },
+    recipientRole: { type: String, enum: ['admin', 'project_manager', 'editor', 'client'], required: true },
+    type: { type: String, enum: ['project_uploaded', 'review_submitted', 'client_approved', 'client_rework'], required: true },
+    title: { type: String, required: true, trim: true },
+    body: { type: String, required: true, trim: true },
+    route: { type: String, default: '#/dashboard' },
+    projectId: { type: mongoose.Schema.Types.ObjectId, ref: 'Project', default: null },
+    read: { type: Boolean, default: false },
+    createdAt: { type: Date, default: Date.now, expires: 60 * 60 * 24 * 14 }
+});
+
+appNotificationSchema.index({ recipient: 1, recipientRole: 1, createdAt: -1 });
+
 export const User = mongoose.model('User', userSchema);
 export const PendingSignup = mongoose.model('PendingSignup', pendingSignupSchema);
 export const Project = mongoose.model('Project', projectSchema);
@@ -218,3 +232,4 @@ export const MonthlyStat = mongoose.model('MonthlyStat', monthlyStatSchema);
 export const DirectMessage = mongoose.model('DirectMessage', directMessageSchema);
 export const Invoice = mongoose.model('Invoice', invoiceSchema);
 export const InvoiceTemplate = mongoose.model('InvoiceTemplate', invoiceTemplateSchema);
+export const AppNotification = mongoose.model('AppNotification', appNotificationSchema);
