@@ -376,10 +376,11 @@ function InviteAccept({ token, currentUser, onLogoutForInvite, onComplete, onBac
     };
 
     return (
-        <div className="login-shell">
+        <div className="login-shell is-glass-auth">
+            <VideoEditingBackdrop />
             <section className="login-visual"><BrandLogo /><div><p className="eyebrow">PRIVATE CREATOR NETWORK</p><h1>Great edits deserve<br />a great workflow.</h1><p>Claim, create, review and get paid — all in one focused workspace.</p></div></section>
             <section className="login-panel">
-                <div className="login-card">
+                <div className="login-card login-card-elevated">
                     <div className="mobile-brand"><BrandLogo compact /></div>
                     <p className="eyebrow">WORKSPACE INVITATION</p>
                     {loading ? (
@@ -480,7 +481,8 @@ function Login({ onLogin }) {
     const heading = flow === 'loginVerify' ? 'Enter login OTP' : 'Sign in with Email OTP';
     const submitLabel = flow === 'loginVerify' ? 'Verify & Sign in' : 'Send login OTP';
 
-    return <div className="login-shell">
+    return <div className="login-shell is-glass-auth">
+        <VideoEditingBackdrop />
         <section className="login-visual">
             <BrandLogo />
             <div>
@@ -784,6 +786,23 @@ function DeadlineDateTimePicker({ value, onChange, required = false, placeholder
     );
 }
 
+function VideoEditingBackdrop() {
+    return (
+        <div className="ve-backdrop" aria-hidden="true">
+            <div className="ve-orb ve-orb-crimson" />
+            <div className="ve-orb ve-orb-amber" />
+            <div className="ve-orb ve-orb-studio" />
+            <div className="ve-silk ve-silk-one" />
+            <div className="ve-silk ve-silk-two" />
+            <span className="ve-bokeh ve-bokeh-1" />
+            <span className="ve-bokeh ve-bokeh-2" />
+            <span className="ve-bokeh ve-bokeh-3" />
+            <span className="ve-bokeh ve-bokeh-4" />
+            <div className="ve-vignette" />
+        </div>
+    );
+}
+
 function Shell({ user, onLogout, page, onNavigate, dark, onToggleTheme, onSwitchRole, switchingRole, children }) {
     const items = user.role === 'admin'
         ? [['dashboard', '◫', 'Dashboard', 'Home'], ['projects', '▣', 'Projects', 'Projects'], ['review', '✓', 'Review queue', 'Reviews'], ['users', '♙', 'Users', 'Users'], ['payments', '₹', 'Payments', 'Payments'], ['settings', '⚙', 'Admin details', 'Admins']]
@@ -794,7 +813,8 @@ function Shell({ user, onLogout, page, onNavigate, dark, onToggleTheme, onSwitch
                 : [['dashboard', '◫', 'Dashboard', 'Home'], ['upload', '⬆', 'Upload video', 'Upload'], ['projects', '▣', 'My projects', 'Projects'], ['review', '✓', 'Review queue', 'Reviews'], ['chat', '💬', 'Messages', 'Chat'], ['payments', '₹', 'Payments', 'Payments'], ['settings', '⚙', 'My details', 'Details']];
     const roleShort = getRoleOption(user.role).shortLabel;
     const allowedRoles = Array.isArray(user.allowedRoles) && user.allowedRoles.length > 1 ? user.allowedRoles : [];
-    return <div className="app-shell">
+    return <div className="app-shell is-admin-glass-shell">
+        <VideoEditingBackdrop />
         <aside className="sidebar"><div className="brand"><BrandLogo compact /></div>
             {allowedRoles.length > 1 && onSwitchRole && (
                 <div className="workspace-switcher" aria-label="Switch workspace">
@@ -908,6 +928,26 @@ function MonthlyDashboardPanel({ role }) {
     const statuses = report?.statuses || {};
     const monthProjects = report?.projects || [];
 
+    const clientBreakdown = Object.values(monthProjects.reduce((acc, item) => {
+        const key = (item.clientName || 'Client').trim();
+        if (!acc[key]) acc[key] = { name: key, videosGiven: 0, amount: 0 };
+        acc[key].videosGiven += 1;
+        acc[key].amount += Number(item.amount || 0);
+        return acc;
+    }, {})).sort((a, b) => b.videosGiven - a.videosGiven || a.name.localeCompare(b.name));
+
+    const editorBreakdown = Object.values(monthProjects.reduce((acc, item) => {
+        const ed = (item.editorName || '').trim();
+        if (!ed || ed === 'Not assigned') return acc;
+        if (!acc[ed]) acc[ed] = { name: ed, videosDone: 0, assigned: 0, amount: 0 };
+        acc[ed].assigned += 1;
+        if (['Submitted', 'Admin Approved', 'Completed'].includes(item.status)) {
+            acc[ed].videosDone += 1;
+        }
+        acc[ed].amount += Number(item.amount || 0);
+        return acc;
+    }, {})).sort((a, b) => b.videosDone - a.videosDone || b.assigned - a.assigned);
+
     return (
         <section className="monthly-report-panel">
             <div className="monthly-report-head">
@@ -955,45 +995,102 @@ function MonthlyDashboardPanel({ role }) {
                 <div className="empty">Loading month-wise report…</div>
             ) : (
                 <>
-                    <div className="stats monthly-kpi-grid">
-                        <div className="stat monthly-kpi">
-                            <small>Given by Client</small>
-                            <strong>{summary.givenByClient ?? 0}</strong>
-                            <span>videos this month</span>
-                        </div>
-                        <div className="stat monthly-kpi">
-                            <small>Done by Editor</small>
-                            <strong>{summary.doneByEditor ?? 0}</strong>
-                            <span>submitted / completed</span>
-                        </div>
-                        <div className="stat monthly-kpi">
-                            <small>Assigned by Manager</small>
-                            <strong>{summary.assignedByManager ?? 0}</strong>
-                            <span>managed projects</span>
-                        </div>
-                        {role === 'admin' && (
-                            <div className="stat monthly-kpi">
-                                <small>Client Payments</small>
-                                <strong>{money(summary.clientPaymentsTotal || 0)}</strong>
-                                <span>{summary.clientPaymentsCount || 0} paid in month</span>
+                    {role !== 'admin' && (
+                        <>
+                            <div className="stats monthly-kpi-grid">
+                                <div className="stat monthly-kpi">
+                                    <small>Given by Client</small>
+                                    <strong>{summary.givenByClient ?? 0}</strong>
+                                    <span>videos this month</span>
+                                </div>
+                                <div className="stat monthly-kpi">
+                                    <small>Done by Editor</small>
+                                    <strong>{summary.doneByEditor ?? 0}</strong>
+                                    <span>submitted / completed</span>
+                                </div>
+                                <div className="stat monthly-kpi">
+                                    <small>Assigned by Manager</small>
+                                    <strong>{summary.assignedByManager ?? 0}</strong>
+                                    <span>managed projects</span>
+                                </div>
+                                <div className="stat monthly-kpi">
+                                    <small>Month Value</small>
+                                    <strong>{money(summary.totalAmount || 0)}</strong>
+                                    <span>{summary.totalProjects || 0} total project(s)</span>
+                                </div>
                             </div>
-                        )}
-                        <div className="stat monthly-kpi">
-                            <small>Month Value</small>
-                            <strong>{money(summary.totalAmount || 0)}</strong>
-                            <span>{summary.totalProjects || 0} total project(s)</span>
-                        </div>
-                    </div>
 
-                    <div className="stats monthly-status-strip">
-                        {Object.entries(statuses).map(([name, count]) => (
-                            <div className="stat" key={name}>
-                                <small>{statusLabel(name)}</small>
-                                <strong>{count}</strong>
-                                <span>videos</span>
+                            <div className="stats monthly-status-strip">
+                                {Object.entries(statuses).map(([name, count]) => (
+                                    <div className="stat" key={name}>
+                                        <small>{statusLabel(name)}</small>
+                                        <strong>{count}</strong>
+                                        <span>videos</span>
+                                    </div>
+                                ))}
                             </div>
-                        ))}
-                    </div>
+                        </>
+                    )}
+
+                    {role === 'admin' && (
+                        <div className="admin-breakdown-grid">
+                            <div className="table-card monthly-table-card">
+                                <div className="monthly-table-head">
+                                    <strong>Client-wise videos given ({clientBreakdown.length})</strong>
+                                    <small>{report?.monthLabel}</small>
+                                </div>
+                                <table>
+                                    <thead>
+                                        <tr>
+                                            <th>Client</th>
+                                            <th>Videos Given</th>
+                                            <th>Amount</th>
+                                        </tr>
+                                    </thead>
+                                    <tbody>
+                                        {clientBreakdown.length === 0 ? (
+                                            <tr><td colSpan="3" className="table-empty-cell">No client videos recorded for {report?.monthLabel || 'this month'} yet.</td></tr>
+                                        ) : clientBreakdown.map((row) => (
+                                            <tr key={row.name}>
+                                                <td><strong>{row.name}</strong></td>
+                                                <td>{row.videosGiven}</td>
+                                                <td>{money(row.amount)}</td>
+                                            </tr>
+                                        ))}
+                                    </tbody>
+                                </table>
+                            </div>
+
+                            <div className="table-card monthly-table-card">
+                                <div className="monthly-table-head">
+                                    <strong>Editor-wise videos done ({editorBreakdown.length})</strong>
+                                    <small>{report?.monthLabel}</small>
+                                </div>
+                                <table>
+                                    <thead>
+                                        <tr>
+                                            <th>Editor</th>
+                                            <th>Videos Done</th>
+                                            <th>Assigned</th>
+                                            <th>Amount</th>
+                                        </tr>
+                                    </thead>
+                                    <tbody>
+                                        {editorBreakdown.length === 0 ? (
+                                            <tr><td colSpan="4" className="table-empty-cell">No editors assigned or finished videos for {report?.monthLabel || 'this month'} yet.</td></tr>
+                                        ) : editorBreakdown.map((row) => (
+                                            <tr key={row.name}>
+                                                <td><strong>{row.name}</strong></td>
+                                                <td>{row.videosDone}</td>
+                                                <td>{row.assigned}</td>
+                                                <td>{money(row.amount)}</td>
+                                            </tr>
+                                        ))}
+                                    </tbody>
+                                </table>
+                            </div>
+                        </div>
+                    )}
 
                     <div className="table-card monthly-table-card">
                         <div className="monthly-table-head">
@@ -5243,13 +5340,11 @@ function ClientView({ onBusy, page, user, onUserUpdate, onNavigate }) {
                             <div className="avatar large">2</div>
                             <div><p className="eyebrow">STEP 2 · MEDIA LINKS</p><h2>Footage &amp; reference links</h2></div>
                         </div>
-                        <label>Raw footage Google Drive link
-                            <input required type="url" placeholder="https://drive.google.com/drive/folders/..." value={form.footageLink} onChange={(e) => setForm({ ...form, footageLink: e.target.value })} />
-                            <small className="field-help">Paste the shared Google Drive folder or file link containing your raw clips.</small>
+                        <label>Footage link
+                            <input required type="url" placeholder="https://drive.google.com/..." value={form.footageLink} onChange={(e) => setForm({ ...form, footageLink: e.target.value })} />
                         </label>
-                        <label>Reference video link (YouTube / Drive / Reel)
-                            <input placeholder="https://www.youtube.com/watch?v=... or reference video link" value={form.referenceLink} onChange={(e) => setForm({ ...form, referenceLink: e.target.value })} />
-                            <small className="field-help">Optional — share a reference edit or style sample for the editor to follow.</small>
+                        <label>Reference link <span className="optional-label-tag">(optional)</span>
+                            <input placeholder="https://..." value={form.referenceLink} onChange={(e) => setForm({ ...form, referenceLink: e.target.value })} />
                         </label>
                     </section>
 
@@ -5500,9 +5595,31 @@ function ClientView({ onBusy, page, user, onUserUpdate, onNavigate }) {
                     <label>UPI / Transaction reference ID
                         <input placeholder="e.g. 671038539073" value={paymentForm.transactionId} onChange={(e) => setPaymentForm({ ...paymentForm, transactionId: e.target.value })} />
                     </label>
-                    <label>Payment screenshot (optional)
-                        <input type="file" accept="image/*" onChange={(e) => setPaymentForm({ ...paymentForm, screenshot: e.target.files?.[0] || null })} />
-                    </label>
+                    <div className="payout-field">
+                        <span>Payment screenshot (optional)</span>
+                        {!paymentForm.screenshot ? (
+                            <label className="upload-dropzone client-payment-dropzone">
+                                <input className="sr-only-file" type="file" accept="image/*" onChange={(e) => setPaymentForm({ ...paymentForm, screenshot: e.target.files?.[0] || null })} />
+                                <span className="upload-dropzone-icon" aria-hidden="true">↑</span>
+                                <strong>Upload payment screenshot</strong>
+                                <small>PNG, JPG or WEBP receipt</small>
+                            </label>
+                        ) : (
+                            <div className="upload-preview-card is-valid client-payment-file-card">
+                                <div className="upload-preview-meta">
+                                    <strong>✓ {paymentForm.screenshot.name}</strong>
+                                    <small>{Math.max(1, Math.round(paymentForm.screenshot.size / 1024))} KB · Ready to attach</small>
+                                    <div className="upload-preview-actions">
+                                        <label className="secondary compact upload-change-btn">
+                                            Change
+                                            <input className="sr-only-file" type="file" accept="image/*" onChange={(e) => setPaymentForm({ ...paymentForm, screenshot: e.target.files?.[0] || null })} />
+                                        </label>
+                                        <button type="button" className="secondary compact payout-delete" onClick={() => setPaymentForm({ ...paymentForm, screenshot: null })}>Remove</button>
+                                    </div>
+                                </div>
+                            </div>
+                        )}
+                    </div>
                     <label>Note (optional)
                         <textarea rows="2" placeholder="Payment remark or invoice note..." value={paymentForm.note} onChange={(e) => setPaymentForm({ ...paymentForm, note: e.target.value })} />
                     </label>

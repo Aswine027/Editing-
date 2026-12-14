@@ -4446,6 +4446,22 @@ body:not(.dark) .stat:nth-child(6) {
     gap: 16px;
 }
 
+.client-upload-card label {
+    font-size: 15px;
+    font-weight: 700;
+}
+
+.client-upload-card input,
+.client-upload-card textarea {
+    font-size: 15px;
+}
+
+.optional-label-tag {
+    font-size: 12px;
+    font-weight: 600;
+    opacity: 0.65;
+}
+
 .client-upload-card textarea {
     width: 100%;
     border: 1px solid #dfe1da;
@@ -6101,5 +6117,1126 @@ body:not(.dark) .stat:nth-child(6) {
 @media (max-width: 640px) {
     .invoice-auto-summary {
         grid-template-columns: 1fr;
+    }
+}
+
+/* ==========================================================================
+   Befhue Brand Theme + Animated Video Editing Studio + Apple Glassmorphism
+   Scoped strictly to Admin Dashboard (.app-shell.is-admin-glass-shell)
+   ========================================================================== */
+
+.app-shell.is-admin-glass-shell {
+    position: relative;
+    isolation: isolate;
+    background: #f5f5f8;
+}
+
+.dark .app-shell.is-admin-glass-shell {
+    background: #08080b;
+    color: #f6f7fb;
+}
+
+.app-shell.is-admin-glass-shell .main {
+    position: relative;
+    z-index: 2;
+}
+
+.app-shell.is-admin-glass-shell .sidebar {
+    z-index: 20;
+}
+
+@media (min-width: 701px) {
+    .app-shell.is-admin-glass-shell .sidebar {
+        position: sticky;
+        top: 0;
+        height: 100vh;
+    }
+}
+
+.app-shell.is-admin-glass-shell .main,
+body:not(.dark) .app-shell.is-admin-glass-shell .main,
+.dark .app-shell.is-admin-glass-shell .main {
+    background: transparent;
+}
+
+/* Animated Video Editing Backdrop */
+.ve-backdrop {
+    position: fixed;
+    inset: 0;
+    z-index: 0;
+    pointer-events: none;
+    overflow: hidden;
+    background:
+        radial-gradient(1100px 620px at 82% -6%, rgba(255, 12, 26, 0.14), transparent 60%),
+        radial-gradient(880px 520px at 12% 96%, rgba(255, 68, 82, 0.12), transparent 60%),
+        linear-gradient(150deg, #fafafd 0%, #f1f2f7 52%, #f8eef1 100%);
+}
+
+.dark .ve-backdrop {
+    background:
+        radial-gradient(1100px 680px at 82% -8%, rgba(255, 12, 26, 0.26), transparent 60%),
+        radial-gradient(840px 540px at 14% 92%, rgba(168, 6, 22, 0.22), transparent 60%),
+        linear-gradient(160deg, #060608 0%, #0b0a0e 52%, #11070b 100%);
+}
+
+.ve-orb {
+    position: absolute;
+    border-radius: 50%;
+    filter: blur(76px);
+    will-change: transform;
+}
+
+.ve-orb-crimson {
+    width: 520px;
+    height: 520px;
+    top: -130px;
+    right: 6%;
+    background: radial-gradient(circle at 35% 35%, rgba(255, 12, 26, 0.44), rgba(255, 12, 26, 0.03) 72%);
+    animation: veOrbFloat1 8s ease-in-out infinite alternate;
+}
+
+.ve-orb-amber {
+    width: 440px;
+    height: 440px;
+    bottom: -110px;
+    left: 18%;
+    background: radial-gradient(circle at 40% 40%, rgba(255, 76, 88, 0.30), rgba(255, 12, 26, 0.02) 72%);
+    animation: veOrbFloat2 10s ease-in-out infinite alternate;
+}
+
+.ve-orb-studio {
+    width: 380px;
+    height: 380px;
+    top: 34%;
+    left: 44%;
+    background: radial-gradient(circle at 50% 50%, rgba(255, 255, 255, 0.65), rgba(215, 220, 236, 0.06) 72%);
+    animation: veOrbFloat3 11s ease-in-out infinite alternate;
+}
+
+.dark .ve-orb-studio {
+    background: radial-gradient(circle at 50% 50%, rgba(255, 18, 34, 0.22), rgba(24, 24, 34, 0.04) 72%);
+}
+
+/* Silky Volumetric Cinema Light Waves (Apple Pro Studio Aesthetic) */
+.ve-silk {
+    position: absolute;
+    left: -18%;
+    right: -18%;
+    border-radius: 48%;
+    filter: blur(42px);
+    mix-blend-mode: screen;
+    will-change: transform;
+}
+
+body:not(.dark) .ve-silk {
+    mix-blend-mode: multiply;
+}
+
+.ve-silk-one {
+    top: 18%;
+    height: 280px;
+    background: linear-gradient(105deg,
+        transparent 5%,
+        rgba(255, 12, 26, 0.26) 28%,
+        rgba(255, 92, 102, 0.30) 52%,
+        rgba(255, 12, 26, 0.22) 76%,
+        transparent 95%);
+    animation: veSilkFlowA 7s ease-in-out infinite alternate;
+}
+
+.ve-silk-two {
+    bottom: 12%;
+    height: 240px;
+    background: linear-gradient(75deg,
+        transparent 8%,
+        rgba(190, 10, 24, 0.24) 30%,
+        rgba(255, 45, 60, 0.28) 56%,
+        rgba(255, 140, 148, 0.18) 80%,
+        transparent 96%);
+    animation: veSilkFlowB 9s ease-in-out infinite alternate;
+}
+
+/* Out-of-Focus Cinema Bokeh Circles */
+.ve-bokeh {
+    position: absolute;
+    border-radius: 50%;
+    filter: blur(16px);
+    background: radial-gradient(circle at 35% 35%, rgba(255, 130, 140, 0.38), rgba(255, 12, 26, 0.10) 65%, transparent 100%);
+    will-change: transform, opacity;
+}
+
+.ve-bokeh-1 {
+    width: 140px;
+    height: 140px;
+    top: 16%;
+    left: 28%;
+    animation: veBokehFloat 7s ease-in-out infinite alternate;
+}
+
+.ve-bokeh-2 {
+    width: 96px;
+    height: 96px;
+    top: 56%;
+    right: 18%;
+    animation: veBokehFloat 5.5s ease-in-out -2.5s infinite alternate;
+}
+
+.ve-bokeh-3 {
+    width: 170px;
+    height: 170px;
+    bottom: 14%;
+    left: 42%;
+    animation: veBokehFloat 8.5s ease-in-out -4s infinite alternate;
+}
+
+.ve-bokeh-4 {
+    width: 74px;
+    height: 74px;
+    top: 38%;
+    right: 34%;
+    animation: veBokehFloat 6s ease-in-out -1.5s infinite alternate;
+}
+
+.ve-vignette {
+    position: absolute;
+    inset: 0;
+    background: radial-gradient(circle at 55% 45%, transparent 55%, rgba(0, 0, 0, 0.08) 100%);
+}
+
+.dark .ve-vignette {
+    background: radial-gradient(circle at 55% 45%, transparent 52%, rgba(0, 0, 0, 0.55) 100%);
+}
+
+/* Apple Liquid Glassmorphism Cards + Befhue Crimson Brand Palette */
+.app-shell.is-admin-glass-shell .sidebar {
+    background: rgba(255, 255, 255, 0.08);
+    backdrop-filter: blur(4px) saturate(140%);
+    -webkit-backdrop-filter: blur(4px) saturate(140%);
+    border-right: 1px solid rgba(255, 255, 255, 0.55);
+    box-shadow: inset -1px 0 0 rgba(15, 16, 22, 0.05), 12px 0 36px -22px rgba(0, 0, 0, 0.10);
+}
+
+.dark .app-shell.is-admin-glass-shell .sidebar {
+    background: rgba(255, 255, 255, 0.015);
+    border-right: 1px solid rgba(255, 255, 255, 0.16);
+    box-shadow: inset -1px 0 0 rgba(255, 255, 255, 0.08), 16px 0 42px -20px rgba(0, 0, 0, 0.30);
+}
+
+.app-shell.is-admin-glass-shell .sidebar nav button {
+    border: 1px solid transparent;
+    transition: background-color 0.18s ease, border-color 0.18s ease, color 0.18s ease, box-shadow 0.18s ease;
+}
+
+.app-shell.is-admin-glass-shell .sidebar nav button:hover:not(.active),
+.app-shell.is-admin-glass-shell .theme-button:hover,
+.app-shell.is-admin-glass-shell .workspace-switcher-grid button:hover:not(.active) {
+    background: rgba(255, 255, 255, 0.22);
+    color: #14151a;
+    border-color: rgba(255, 255, 255, 0.65);
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.75);
+}
+
+.dark .app-shell.is-admin-glass-shell .sidebar nav button:hover:not(.active),
+.dark .app-shell.is-admin-glass-shell .theme-button:hover,
+.dark .app-shell.is-admin-glass-shell .workspace-switcher-grid button:hover:not(.active) {
+    background: rgba(255, 12, 26, 0.10);
+    color: #ffffff;
+    border: 1px solid rgba(255, 76, 92, 0.30);
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.16);
+}
+
+.app-shell.is-admin-glass-shell .sidebar nav button.active {
+    background: rgba(255, 12, 26, 0.12);
+    color: #c8000d;
+    border: 1px solid rgba(255, 12, 26, 0.25);
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.45);
+}
+
+.dark .app-shell.is-admin-glass-shell .sidebar nav button.active {
+    background: linear-gradient(135deg, rgba(255, 12, 26, 0.24), rgba(255, 12, 26, 0.10));
+    color: #ffffff;
+    border: 1px solid rgba(255, 12, 26, 0.42);
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.18), 0 8px 20px -10px rgba(255, 12, 26, 0.55);
+}
+
+.app-shell.is-admin-glass-shell .workspace-switcher-grid button.active {
+    background: #ff0c1a;
+    color: #ffffff;
+    border-color: #ff0c1a;
+    box-shadow: 0 6px 18px -6px rgba(255, 12, 26, 0.65);
+}
+
+.app-shell.is-admin-glass-shell .avatar {
+    background: linear-gradient(145deg, #ff0c1a, #b8000c);
+    color: #ffffff;
+}
+
+.app-shell.is-admin-glass-shell .primary {
+    background: linear-gradient(180deg, #ff2432 0%, #e00614 100%);
+    color: #ffffff;
+    border: 1px solid rgba(255, 255, 255, 0.24);
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.35), 0 10px 24px -10px rgba(255, 12, 26, 0.68);
+}
+
+.app-shell.is-admin-glass-shell .primary:hover {
+    background: linear-gradient(180deg, #ff3643 0%, #eb0816 100%);
+}
+
+.app-shell.is-admin-glass-shell .secondary,
+.app-shell.is-admin-glass-shell .live-clock {
+    background: linear-gradient(180deg, rgba(255, 255, 255, 0.48) 0%, rgba(255, 255, 255, 0.24) 100%);
+    backdrop-filter: blur(6px) saturate(150%);
+    -webkit-backdrop-filter: blur(6px) saturate(150%);
+    border: 1px solid rgba(255, 255, 255, 0.85);
+    color: #14151a;
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.95), 0 8px 20px -12px rgba(15, 16, 22, 0.20);
+}
+
+.dark .app-shell.is-admin-glass-shell .secondary,
+.dark .app-shell.is-admin-glass-shell .live-clock {
+    background: linear-gradient(180deg, rgba(255, 255, 255, 0.14) 0%, rgba(255, 255, 255, 0.05) 100%);
+    border: 1px solid rgba(255, 255, 255, 0.38);
+    color: #ffffff;
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.42), 0 10px 24px -12px rgba(0, 0, 0, 0.45);
+}
+
+.dark .app-shell.is-admin-glass-shell .secondary:hover:not(:disabled) {
+    background: linear-gradient(180deg, rgba(255, 255, 255, 0.22) 0%, rgba(255, 255, 255, 0.09) 100%);
+    border-color: rgba(255, 255, 255, 0.58);
+}
+
+/* Fully Transparent Crystal Apple Glass Surface for ALL Cards, Forms, Boards & Tables across every page */
+.app-shell.is-admin-glass-shell .monthly-report-head,
+.app-shell.is-admin-glass-shell .stat,
+body:not(.dark) .app-shell.is-admin-glass-shell .stat,
+.dark .app-shell.is-admin-glass-shell .stat,
+.app-shell.is-admin-glass-shell .monthly-table-card,
+.app-shell.is-admin-glass-shell .table-card,
+.dark .app-shell.is-admin-glass-shell .table-card,
+.app-shell.is-admin-glass-shell .live-panel,
+body:not(.dark) .app-shell.is-admin-glass-shell .live-panel,
+.dark .app-shell.is-admin-glass-shell .live-panel,
+.app-shell.is-admin-glass-shell .quick-panel,
+body:not(.dark) .app-shell.is-admin-glass-shell .quick-panel,
+.dark .app-shell.is-admin-glass-shell .quick-panel,
+.app-shell.is-admin-glass-shell .project-card,
+.dark .app-shell.is-admin-glass-shell .project-card,
+.app-shell.is-admin-glass-shell .review-card,
+.dark .app-shell.is-admin-glass-shell .review-card,
+.app-shell.is-admin-glass-shell .project-form,
+.dark .app-shell.is-admin-glass-shell .project-form,
+.app-shell.is-admin-glass-shell .settings-card,
+.dark .app-shell.is-admin-glass-shell .settings-card,
+.app-shell.is-admin-glass-shell .notification-card,
+.dark .app-shell.is-admin-glass-shell .notification-card,
+.app-shell.is-admin-glass-shell .editor-profile-card,
+.dark .app-shell.is-admin-glass-shell .editor-profile-card,
+.app-shell.is-admin-glass-shell .balance-card,
+.dark .app-shell.is-admin-glass-shell .balance-card,
+.app-shell.is-admin-glass-shell .wallet-metric-card,
+.dark .app-shell.is-admin-glass-shell .wallet-metric-card,
+.app-shell.is-admin-glass-shell .wallet-empty-card,
+.dark .app-shell.is-admin-glass-shell .wallet-empty-card,
+.app-shell.is-admin-glass-shell .wallet-payment-card,
+.dark .app-shell.is-admin-glass-shell .wallet-payment-card,
+.app-shell.is-admin-glass-shell .empty,
+.dark .app-shell.is-admin-glass-shell .empty,
+.app-shell.is-admin-glass-shell .pm-client-square-card,
+.dark .app-shell.is-admin-glass-shell .pm-client-square-card,
+.app-shell.is-admin-glass-shell .invoice-template-bar,
+.dark .app-shell.is-admin-glass-shell .invoice-template-bar,
+.app-shell.is-admin-glass-shell .invoice-preview-paper,
+.dark .app-shell.is-admin-glass-shell .invoice-preview-paper,
+.app-shell.is-admin-glass-shell .editor-row,
+.dark .app-shell.is-admin-glass-shell .editor-row,
+.app-shell.is-admin-glass-shell .payment-row,
+.dark .app-shell.is-admin-glass-shell .payment-row,
+.app-shell.is-admin-glass-shell .chat-shell,
+.app-shell.is-admin-glass-shell .chat-sidebar,
+.app-shell.is-admin-glass-shell .chat-panel,
+.dark .app-shell.is-admin-glass-shell .chat-shell,
+.dark .app-shell.is-admin-glass-shell .chat-sidebar,
+.dark .app-shell.is-admin-glass-shell .chat-panel,
+.app-shell.is-admin-glass-shell .market-summary > div,
+.dark .app-shell.is-admin-glass-shell .market-summary > div,
+.app-shell.is-admin-glass-shell .project-summary-bar > div,
+.dark .app-shell.is-admin-glass-shell .project-summary-bar > div,
+.app-shell.is-admin-glass-shell .overview-grid article,
+.dark .app-shell.is-admin-glass-shell .overview-grid article,
+.app-shell.is-admin-glass-shell .wallet-summary,
+.dark .app-shell.is-admin-glass-shell .wallet-summary,
+.app-shell.is-admin-glass-shell .personal-chat-peers,
+.dark .app-shell.is-admin-glass-shell .personal-chat-peers,
+.app-shell.is-admin-glass-shell .personal-chat-thread,
+.dark .app-shell.is-admin-glass-shell .personal-chat-thread,
+.app-shell.is-admin-glass-shell .client-manager-box,
+.dark .app-shell.is-admin-glass-shell .client-manager-box,
+.app-shell.is-admin-glass-shell .client-upload-card,
+.dark .app-shell.is-admin-glass-shell .client-upload-card {
+    background: rgba(255, 255, 255, 0.06);
+    backdrop-filter: blur(3px) saturate(135%);
+    -webkit-backdrop-filter: blur(3px) saturate(135%);
+    border: 1px solid rgba(255, 255, 255, 0.72);
+    box-shadow:
+        inset 0 1px 0 rgba(255, 255, 255, 0.90),
+        inset 0 -1px 0 rgba(15, 16, 22, 0.04),
+        0 14px 32px -20px rgba(22, 18, 24, 0.14);
+    border-radius: 20px;
+    color: #14151a;
+    transition: transform 0.24s cubic-bezier(0.22, 1, 0.36, 1), box-shadow 0.24s ease, border-color 0.24s ease;
+}
+
+.dark .app-shell.is-admin-glass-shell .monthly-report-head,
+.dark .app-shell.is-admin-glass-shell .stat,
+.dark .app-shell.is-admin-glass-shell .monthly-table-card,
+.dark .app-shell.is-admin-glass-shell .table-card,
+.dark .app-shell.is-admin-glass-shell .live-panel,
+.dark .app-shell.is-admin-glass-shell .quick-panel,
+.dark .app-shell.is-admin-glass-shell .project-card,
+.dark .app-shell.is-admin-glass-shell .review-card,
+.dark .app-shell.is-admin-glass-shell .project-form,
+.dark .app-shell.is-admin-glass-shell .settings-card,
+.dark .app-shell.is-admin-glass-shell .notification-card,
+.dark .app-shell.is-admin-glass-shell .editor-profile-card,
+.dark .app-shell.is-admin-glass-shell .balance-card,
+.dark .app-shell.is-admin-glass-shell .wallet-metric-card,
+.dark .app-shell.is-admin-glass-shell .wallet-empty-card,
+.dark .app-shell.is-admin-glass-shell .wallet-payment-card,
+.dark .app-shell.is-admin-glass-shell .empty,
+.dark .app-shell.is-admin-glass-shell .pm-client-square-card,
+.dark .app-shell.is-admin-glass-shell .invoice-template-bar,
+.dark .app-shell.is-admin-glass-shell .invoice-preview-paper,
+.dark .app-shell.is-admin-glass-shell .editor-row,
+.dark .app-shell.is-admin-glass-shell .payment-row,
+.dark .app-shell.is-admin-glass-shell .chat-shell,
+.dark .app-shell.is-admin-glass-shell .chat-sidebar,
+.dark .app-shell.is-admin-glass-shell .chat-panel,
+.dark .app-shell.is-admin-glass-shell .market-summary > div,
+.dark .app-shell.is-admin-glass-shell .project-summary-bar > div,
+.dark .app-shell.is-admin-glass-shell .overview-grid article,
+.dark .app-shell.is-admin-glass-shell .wallet-summary,
+.dark .app-shell.is-admin-glass-shell .personal-chat-peers,
+.dark .app-shell.is-admin-glass-shell .personal-chat-thread,
+.dark .app-shell.is-admin-glass-shell .client-manager-box,
+.dark .app-shell.is-admin-glass-shell .client-upload-card {
+    background: rgba(255, 255, 255, 0.015);
+    border: 1px solid rgba(255, 255, 255, 0.24);
+    box-shadow:
+        inset 0 1px 0 rgba(255, 255, 255, 0.34),
+        inset 0 -1px 0 rgba(255, 255, 255, 0.06),
+        0 16px 36px -20px rgba(0, 0, 0, 0.36);
+    color: #f6f7fb;
+}
+
+.app-shell.is-admin-glass-shell .stat:hover,
+.app-shell.is-admin-glass-shell .live-panel:hover,
+.app-shell.is-admin-glass-shell .project-card:hover,
+.app-shell.is-admin-glass-shell .review-card:hover,
+.app-shell.is-admin-glass-shell .editor-profile-card:hover,
+.app-shell.is-admin-glass-shell .pm-client-square-card:hover,
+.app-shell.is-admin-glass-shell .market-summary > div:hover,
+.app-shell.is-admin-glass-shell .project-summary-bar > div:hover {
+    transform: translateY(-2px);
+    border-color: rgba(255, 12, 26, 0.34);
+}
+
+.dark .app-shell.is-admin-glass-shell .stat:hover,
+.dark .app-shell.is-admin-glass-shell .live-panel:hover,
+.dark .app-shell.is-admin-glass-shell .project-card:hover,
+.dark .app-shell.is-admin-glass-shell .review-card:hover,
+.dark .app-shell.is-admin-glass-shell .editor-profile-card:hover,
+.dark .app-shell.is-admin-glass-shell .pm-client-square-card:hover,
+.dark .app-shell.is-admin-glass-shell .market-summary > div:hover,
+.dark .app-shell.is-admin-glass-shell .project-summary-bar > div:hover {
+    border-color: rgba(255, 12, 26, 0.48);
+    box-shadow:
+        inset 0 1px 0 rgba(255, 255, 255, 0.28),
+        0 26px 54px -20px rgba(255, 12, 26, 0.24);
+}
+
+/* Logo-aligned crimson/obsidian specular rim instead of lime/rainbow lines */
+.app-shell.is-admin-glass-shell .stat::before {
+    background: linear-gradient(90deg, rgba(255, 12, 26, 0.85), rgba(255, 12, 26, 0.15));
+    opacity: 0.75;
+}
+
+.app-shell.is-admin-glass-shell .monthly-kpi:nth-child(2n)::before {
+    background: linear-gradient(90deg, rgba(255, 255, 255, 0.65), rgba(255, 12, 26, 0.65));
+}
+
+.app-shell.is-admin-glass-shell .monthly-badge.is-live,
+.app-shell.is-admin-glass-shell .live-indicator {
+    background: rgba(255, 12, 26, 0.14);
+    color: #d1000e;
+    border: 1px solid rgba(255, 12, 26, 0.28);
+    backdrop-filter: blur(12px);
+}
+
+.dark .app-shell.is-admin-glass-shell .monthly-badge.is-live,
+.dark .app-shell.is-admin-glass-shell .live-indicator {
+    background: rgba(255, 12, 26, 0.20);
+    color: #ff9ba1;
+    border-color: rgba(255, 12, 26, 0.38);
+}
+
+.app-shell.is-admin-glass-shell .live-indicator i {
+    background: #ff0c1a;
+    box-shadow: 0 0 8px #ff0c1a;
+}
+
+.app-shell.is-admin-glass-shell .monthly-select,
+.app-shell.is-admin-glass-shell .monthly-month-input,
+.app-shell.is-admin-glass-shell .manager-assign-select,
+.app-shell.is-admin-glass-shell .project-form input,
+.app-shell.is-admin-glass-shell .project-form textarea,
+.app-shell.is-admin-glass-shell .settings-card input,
+.app-shell.is-admin-glass-shell .settings-card textarea,
+.app-shell.is-admin-glass-shell .settings-card select,
+.app-shell.is-admin-glass-shell .chat-input-row input {
+    background: rgba(255, 255, 255, 0.14);
+    border: 1px solid rgba(255, 255, 255, 0.68);
+    backdrop-filter: blur(4px);
+    border-radius: 11px;
+}
+
+.dark .app-shell.is-admin-glass-shell .monthly-select,
+.dark .app-shell.is-admin-glass-shell .monthly-month-input,
+.dark .app-shell.is-admin-glass-shell .manager-assign-select,
+.dark .app-shell.is-admin-glass-shell .project-form input,
+.dark .app-shell.is-admin-glass-shell .project-form textarea,
+.dark .app-shell.is-admin-glass-shell .settings-card input,
+.dark .app-shell.is-admin-glass-shell .settings-card textarea,
+.dark .app-shell.is-admin-glass-shell .settings-card select,
+.dark .app-shell.is-admin-glass-shell .client-upload-card input,
+.dark .app-shell.is-admin-glass-shell .client-upload-card textarea,
+.dark .app-shell.is-admin-glass-shell .client-review-form textarea,
+.dark .app-shell.is-admin-glass-shell .chat-input-row input {
+    background: rgba(255, 255, 255, 0.03);
+    border-color: rgba(255, 255, 255, 0.22);
+    color: #ffffff;
+}
+
+.app-shell.is-admin-glass-shell .status-filter,
+.app-shell.is-admin-glass-shell .segmented-tabs {
+    background: rgba(255, 255, 255, 0.14);
+    border: 1px solid rgba(255, 255, 255, 0.65);
+    backdrop-filter: blur(4px);
+}
+
+.dark .app-shell.is-admin-glass-shell .status-filter,
+.dark .app-shell.is-admin-glass-shell .segmented-tabs,
+.dark .app-shell.is-admin-glass-shell .peer-item,
+.dark .app-shell.is-admin-glass-shell .mobile-icon-btn {
+    background: rgba(255, 255, 255, 0.03);
+    border-color: rgba(255, 255, 255, 0.20);
+    color: #f6f7fb;
+}
+
+.dark .app-shell.is-admin-glass-shell select option {
+    background: #141418;
+    color: #f6f7fb;
+}
+
+.app-shell.is-admin-glass-shell .timeline-item,
+body:not(.dark) .app-shell.is-admin-glass-shell .timeline-item,
+.app-shell.is-admin-glass-shell .invoice-auto-summary > div,
+.app-shell.is-admin-glass-shell .invoice-collected-list,
+.app-shell.is-admin-glass-shell .invoice-mini-row,
+.app-shell.is-admin-glass-shell .invoice-advanced-details,
+.app-shell.is-admin-glass-shell .pm-video-stat,
+.app-shell.is-admin-glass-shell .pm-square-assign-box,
+.app-shell.is-admin-glass-shell .pm-editor-picker,
+.app-shell.is-admin-glass-shell .voice-recorder-box,
+.app-shell.is-admin-glass-shell .brief-voice-inline,
+.app-shell.is-admin-glass-shell .upload-dropzone,
+.app-shell.is-admin-glass-shell .client-upload-summary,
+.app-shell.is-admin-glass-shell .channel-row,
+.app-shell.is-admin-glass-shell .voice-player,
+.app-shell.is-admin-glass-shell .upload-preview-card {
+    background: rgba(255, 255, 255, 0.08);
+    border: 1px solid rgba(255, 255, 255, 0.65);
+    backdrop-filter: blur(4px);
+    border-radius: 14px;
+}
+
+.dark .app-shell.is-admin-glass-shell .timeline-item,
+.dark .app-shell.is-admin-glass-shell .invoice-auto-summary > div,
+.dark .app-shell.is-admin-glass-shell .invoice-collected-list,
+.dark .app-shell.is-admin-glass-shell .invoice-mini-row,
+.dark .app-shell.is-admin-glass-shell .invoice-advanced-details,
+.dark .app-shell.is-admin-glass-shell .pm-video-stat,
+.dark .app-shell.is-admin-glass-shell .pm-square-assign-box,
+.dark .app-shell.is-admin-glass-shell .pm-editor-picker,
+.dark .app-shell.is-admin-glass-shell .voice-recorder-box,
+.dark .app-shell.is-admin-glass-shell .brief-voice-inline,
+.dark .app-shell.is-admin-glass-shell .upload-dropzone,
+.dark .app-shell.is-admin-glass-shell .client-upload-summary,
+.dark .app-shell.is-admin-glass-shell .channel-row,
+.dark .app-shell.is-admin-glass-shell .voice-player,
+.dark .app-shell.is-admin-glass-shell .upload-preview-card {
+    background: rgba(255, 255, 255, 0.055);
+    border: 1px solid rgba(255, 255, 255, 0.30);
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.28), 0 8px 20px -12px rgba(0, 0, 0, 0.35);
+    border-radius: 14px;
+}
+
+.app-shell.is-admin-glass-shell .video-link,
+.app-shell.is-admin-glass-shell .project-detail-links .video-link {
+    background: linear-gradient(180deg, rgba(255, 255, 255, 0.45) 0%, rgba(255, 255, 255, 0.22) 100%);
+    border: 1px solid rgba(255, 255, 255, 0.82);
+    color: #b8000c;
+    backdrop-filter: blur(6px);
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.90), 0 6px 16px -10px rgba(15, 16, 22, 0.16);
+    border-radius: 12px;
+    transition: all 0.2s ease;
+}
+
+.dark .app-shell.is-admin-glass-shell .video-link,
+.dark .app-shell.is-admin-glass-shell .project-detail-links .video-link {
+    background: linear-gradient(135deg, rgba(251, 191, 36, 0.18), rgba(251, 191, 36, 0.06));
+    border: 1px solid rgba(251, 191, 36, 0.52);
+    color: #ffe58f;
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.28), 0 6px 18px -8px rgba(251, 191, 36, 0.22);
+    backdrop-filter: blur(6px);
+    border-radius: 12px;
+}
+
+.dark .app-shell.is-admin-glass-shell .video-link:nth-child(2),
+.dark .app-shell.is-admin-glass-shell .project-detail-links .video-link:nth-child(2) {
+    background: linear-gradient(135deg, rgba(56, 189, 248, 0.18), rgba(56, 189, 248, 0.06));
+    border-color: rgba(56, 189, 248, 0.52);
+    color: #9be8ff;
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.28), 0 6px 18px -8px rgba(56, 189, 248, 0.22);
+}
+
+.dark .app-shell.is-admin-glass-shell .review-card .video-link,
+.dark .app-shell.is-admin-glass-shell .card-submitted-link.video-link {
+    background: linear-gradient(135deg, rgba(255, 36, 56, 0.24), rgba(255, 12, 26, 0.08));
+    border-color: rgba(255, 86, 100, 0.58);
+    color: #ffb0b8;
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.26), 0 8px 20px -8px rgba(255, 12, 26, 0.40);
+}
+
+.dark .app-shell.is-admin-glass-shell .video-link:hover,
+.dark .app-shell.is-admin-glass-shell .project-detail-links .video-link:hover {
+    background: linear-gradient(135deg, rgba(255, 255, 255, 0.20), rgba(255, 255, 255, 0.08));
+    border-color: rgba(255, 255, 255, 0.65);
+    color: #ffffff;
+}
+
+.app-shell.is-admin-glass-shell .channel-row {
+    padding: 14px 16px;
+    margin-top: 12px;
+    grid-template-columns: 40px 1fr auto;
+    align-items: center;
+    gap: 14px;
+}
+
+.app-shell.is-admin-glass-shell .channel-row > span:first-child {
+    width: 40px;
+    height: 40px;
+    border-radius: 11px;
+    display: grid;
+    place-items: center;
+    font-size: 16px;
+    font-weight: 800;
+    background: rgba(255, 12, 26, 0.12);
+    border: 1px solid rgba(255, 12, 26, 0.28);
+    color: #c8000d;
+}
+
+.dark .app-shell.is-admin-glass-shell .channel-row > span:first-child {
+    background: linear-gradient(135deg, rgba(255, 24, 42, 0.22), rgba(255, 12, 26, 0.08));
+    border-color: rgba(255, 76, 92, 0.45);
+    color: #ff99a4;
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.18);
+}
+
+.app-shell.is-admin-glass-shell .notification-card h2 {
+    margin-bottom: 6px;
+}
+
+.app-shell.is-admin-glass-shell .upload-dropzone,
+.settings-card label.upload-dropzone {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    margin-top: 8px;
+    border-style: dashed;
+    text-align: center;
+}
+
+.settings-card label.upload-change-btn {
+    display: inline-flex;
+    align-items: center;
+    margin: 0;
+}
+
+.app-shell.is-admin-glass-shell .upload-dropzone-icon {
+    width: 42px;
+    height: 42px;
+    border-radius: 50%;
+    display: grid;
+    place-items: center;
+    background: rgba(255, 12, 26, 0.14);
+    border: 1px solid rgba(255, 12, 26, 0.35);
+    color: #c8000d;
+    font-size: 18px;
+    font-weight: 900;
+}
+
+.dark .app-shell.is-admin-glass-shell .upload-dropzone-icon {
+    background: linear-gradient(135deg, rgba(255, 24, 42, 0.30), rgba(255, 12, 26, 0.12));
+    border: 1px solid rgba(255, 86, 100, 0.60);
+    color: #ffffff;
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.28), 0 8px 20px -6px rgba(255, 12, 26, 0.55);
+}
+
+.dark .app-shell.is-admin-glass-shell .upload-dropzone:hover,
+.dark .app-shell.is-admin-glass-shell .upload-dropzone.is-dragging {
+    border-color: rgba(255, 76, 92, 0.65);
+    background: rgba(255, 12, 26, 0.08);
+}
+
+.client-payment-dropzone {
+    min-height: 126px;
+    padding: 20px 16px;
+}
+
+.client-payment-file-card {
+    padding: 12px 14px;
+}
+
+.dark .app-shell.is-admin-glass-shell .deadline-trigger-btn {
+    background: rgba(255, 255, 255, 0.06);
+    border-color: rgba(255, 255, 255, 0.32);
+    color: #ffffff;
+}
+
+.dark .app-shell.is-admin-glass-shell .voice-recorder-controls .secondary {
+    background: linear-gradient(135deg, rgba(255, 24, 42, 0.22), rgba(255, 12, 26, 0.08));
+    border-color: rgba(255, 76, 92, 0.52);
+    color: #ffffff;
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.22), 0 8px 20px -10px rgba(255, 12, 26, 0.45);
+}
+
+.dark .app-shell.is-admin-glass-shell .voice-recorder-controls .secondary:hover {
+    background: linear-gradient(135deg, rgba(255, 36, 54, 0.34), rgba(255, 12, 26, 0.16));
+    border-color: rgba(255, 96, 110, 0.72);
+}
+
+.dark .app-shell.is-admin-glass-shell .voice-hint {
+    color: rgba(255, 255, 255, 0.65);
+}
+
+.dark .app-shell.is-admin-glass-shell .pm-picker-label {
+    color: rgba(255, 255, 255, 0.78);
+    letter-spacing: 0.02em;
+}
+
+.app-shell.is-admin-glass-shell .pm-editor-chip {
+    background: rgba(255, 255, 255, 0.14);
+    border: 1px solid rgba(255, 255, 255, 0.65);
+    color: #1c1f26;
+    backdrop-filter: blur(4px);
+    transition: all 0.2s ease;
+}
+
+.dark .app-shell.is-admin-glass-shell .pm-editor-chip {
+    background: rgba(255, 255, 255, 0.04);
+    border: 1px solid rgba(255, 255, 255, 0.22);
+    color: #e4e7f0;
+}
+
+.dark .app-shell.is-admin-glass-shell .pm-editor-chip:hover {
+    border-color: rgba(255, 76, 92, 0.55);
+    background: rgba(255, 255, 255, 0.08);
+}
+
+.app-shell.is-admin-glass-shell .pm-editor-chip.active {
+    background: rgba(16, 224, 132, 0.18);
+    color: #046c43;
+    border-color: rgba(16, 224, 132, 0.55);
+}
+
+.dark .app-shell.is-admin-glass-shell .pm-editor-chip.active {
+    background: linear-gradient(135deg, rgba(16, 255, 148, 0.22), rgba(16, 255, 148, 0.08));
+    color: #84ffcc;
+    border-color: rgba(46, 255, 162, 0.58);
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.24), 0 0 18px rgba(16, 255, 148, 0.24);
+}
+
+/* Unified Crimson Accents across tabs, mobile bar & priority states */
+.app-shell.is-admin-glass-shell .segmented-tabs button.active,
+.app-shell.is-admin-glass-shell .status-filter button.active,
+.app-shell.is-admin-glass-shell .mobile-workspace-switcher button.active {
+    background: #ff0c1a;
+    color: #ffffff;
+    border-color: #ff0c1a;
+}
+
+.app-shell.is-admin-glass-shell .mobile-topbar,
+.app-shell.is-admin-glass-shell .mobile-workspace-switcher {
+    background: rgba(255, 255, 255, 0.14);
+    backdrop-filter: blur(8px) saturate(150%);
+    -webkit-backdrop-filter: blur(8px) saturate(150%);
+    border-color: rgba(255, 255, 255, 0.65);
+}
+
+.dark .app-shell.is-admin-glass-shell .mobile-topbar,
+.dark .app-shell.is-admin-glass-shell .mobile-workspace-switcher {
+    background: rgba(255, 255, 255, 0.03);
+    border-color: rgba(255, 255, 255, 0.18);
+}
+
+.app-shell.is-admin-glass-shell .pm-client-square-card.is-priority {
+    border-color: rgba(255, 12, 26, 0.55);
+}
+
+.app-shell.is-admin-glass-shell .pm-client-square-card.is-selected {
+    border-color: #ff0c1a;
+    box-shadow: 0 0 0 1px rgba(255, 12, 26, 0.45), 0 18px 38px -18px rgba(255, 12, 26, 0.35);
+}
+
+.app-shell.is-admin-glass-shell .timeline-icon,
+body:not(.dark) .app-shell.is-admin-glass-shell .timeline-icon {
+    background: rgba(255, 12, 26, 0.14);
+    color: #ff0c1a;
+}
+
+.app-shell.is-admin-glass-shell .live-panel::after,
+body:not(.dark) .app-shell.is-admin-glass-shell .live-panel::after {
+    background: rgba(255, 12, 26, 0.14);
+}
+
+.app-shell.is-admin-glass-shell .eyebrow {
+    color: #d1000e;
+}
+
+/* High-Contrast Luminous Highlight Colors across all glass pages */
+.app-shell.is-admin-glass-shell .editor-status.active {
+    color: #046c43;
+    background: rgba(16, 224, 132, 0.18);
+    border-color: rgba(16, 224, 132, 0.48);
+}
+
+.dark .app-shell.is-admin-glass-shell .editor-status.active {
+    color: #7cffc4;
+    background: rgba(16, 255, 148, 0.16);
+    border-color: rgba(46, 255, 162, 0.52);
+    box-shadow: 0 0 16px rgba(16, 255, 148, 0.22);
+}
+
+.dark .app-shell.is-admin-glass-shell .editor-status.active i,
+.app-shell.is-admin-glass-shell .editor-status.active i {
+    background: #1eff9c;
+    box-shadow: 0 0 10px #1eff9c;
+}
+
+.dark .app-shell.is-admin-glass-shell .editor-status.inactive {
+    color: #ff8e96;
+    background: rgba(255, 42, 62, 0.18);
+    border-color: rgba(255, 64, 82, 0.48);
+}
+
+.dark .app-shell.is-admin-glass-shell .status.open {
+    background: rgba(56, 189, 248, 0.20);
+    color: #7ee3ff;
+    border: 1px solid rgba(56, 189, 248, 0.48);
+}
+
+.dark .app-shell.is-admin-glass-shell .status.in-progress {
+    background: rgba(129, 140, 248, 0.22);
+    color: #c2cbff;
+    border: 1px solid rgba(129, 140, 248, 0.50);
+}
+
+.dark .app-shell.is-admin-glass-shell .status.submitted,
+.dark .app-shell.is-admin-glass-shell .status.admin-approved {
+    background: rgba(251, 191, 36, 0.22);
+    color: #ffe07d;
+    border: 1px solid rgba(251, 191, 36, 0.52);
+}
+
+.dark .app-shell.is-admin-glass-shell .status.revision-requested {
+    background: rgba(255, 36, 56, 0.24);
+    color: #ff99a4;
+    border: 1px solid rgba(255, 48, 68, 0.56);
+}
+
+.dark .app-shell.is-admin-glass-shell .status.completed,
+.dark .app-shell.is-admin-glass-shell .status.approved {
+    background: rgba(16, 255, 148, 0.18);
+    color: #7cffc4;
+    border: 1px solid rgba(46, 255, 162, 0.52);
+    box-shadow: 0 0 14px rgba(16, 255, 148, 0.18);
+}
+
+.dark .app-shell.is-admin-glass-shell .market-summary > div:nth-child(1) strong,
+.dark .app-shell.is-admin-glass-shell .project-summary-bar > div:nth-child(1) strong,
+.dark .app-shell.is-admin-glass-shell .monthly-kpi:nth-child(1) strong {
+    color: #ff6b78;
+    text-shadow: 0 0 20px rgba(255, 40, 62, 0.35);
+}
+
+.dark .app-shell.is-admin-glass-shell .market-summary > div:nth-child(2) strong,
+.dark .app-shell.is-admin-glass-shell .project-summary-bar > div:nth-child(2) strong,
+.dark .app-shell.is-admin-glass-shell .monthly-kpi:nth-child(2) strong {
+    color: #7ee3ff;
+    text-shadow: 0 0 18px rgba(56, 189, 248, 0.30);
+}
+
+.dark .app-shell.is-admin-glass-shell .market-summary > div:nth-child(3) strong,
+.dark .app-shell.is-admin-glass-shell .project-summary-bar > div:nth-child(3) strong,
+.dark .app-shell.is-admin-glass-shell .monthly-kpi:nth-child(3) strong {
+    color: #7cffc4;
+    text-shadow: 0 0 18px rgba(16, 255, 148, 0.30);
+}
+
+.dark .app-shell.is-admin-glass-shell .project-summary-bar > div:nth-child(4) strong,
+.dark .app-shell.is-admin-glass-shell .monthly-kpi:nth-child(4) strong {
+    color: #ffe07d;
+    text-shadow: 0 0 18px rgba(251, 191, 36, 0.30);
+}
+
+.app-shell.is-admin-glass-shell .pm-square-status.is-priority {
+    background: linear-gradient(135deg, #ff1e30, #cc0012);
+    color: #ffffff;
+    box-shadow: 0 0 16px rgba(255, 12, 26, 0.45);
+}
+
+.dark .app-shell.is-admin-glass-shell .pm-square-status.is-assigned,
+.dark .app-shell.is-admin-glass-shell .balance-live-pill {
+    background: rgba(16, 255, 148, 0.16);
+    color: #7cffc4;
+    border-color: rgba(46, 255, 162, 0.48);
+}
+
+.dark .app-shell.is-admin-glass-shell .pm-video-stat.is-sent strong,
+.dark .app-shell.is-admin-glass-shell .wallet-metric-card strong,
+.dark .app-shell.is-admin-glass-shell .balance-card strong {
+    color: #7cffc4;
+}
+
+.dark .app-shell.is-admin-glass-shell .pm-video-stat.is-balance strong {
+    color: #ffe07d;
+}
+
+.dark .app-shell.is-admin-glass-shell .editor-card-avatar {
+    background: linear-gradient(145deg, rgba(255, 18, 36, 0.36), rgba(255, 18, 36, 0.12));
+    color: #ffffff;
+    border: 1px solid rgba(255, 72, 88, 0.55);
+    box-shadow: 0 0 16px rgba(255, 12, 26, 0.25);
+}
+
+.dark .app-shell.is-admin-glass-shell .marketplace-alert,
+.dark .app-shell.is-admin-glass-shell .admin-notice-banner {
+    background: rgba(255, 18, 36, 0.14);
+    border-color: rgba(255, 68, 84, 0.48);
+    color: #ffffff;
+    backdrop-filter: blur(8px);
+}
+
+.dark .app-shell.is-admin-glass-shell .marketplace-alert b {
+    background: #ff1e30;
+    color: #ffffff;
+    box-shadow: 0 0 14px rgba(255, 18, 36, 0.5);
+}
+
+.dark .app-shell.is-admin-glass-shell .pm-editor-tag {
+    background: rgba(255, 24, 42, 0.18);
+    border-color: rgba(255, 76, 92, 0.42);
+    color: #ffb3b9;
+}
+
+.dark .app-shell.is-admin-glass-shell .eyebrow {
+    color: #ff6b75;
+}
+
+/* ==========================================================================
+   Befhue Crimson Silk + Apple Glass Login & Invite Auth Pages (.is-glass-auth)
+   ========================================================================== */
+.login-shell.is-glass-auth {
+    position: relative;
+    isolation: isolate;
+    background: #f5f5f8;
+}
+
+.dark .login-shell.is-glass-auth {
+    background: #070709;
+    color: #f6f7fb;
+}
+
+.login-shell.is-glass-auth .login-visual,
+.login-shell.is-glass-auth .login-panel,
+body:not(.dark) .login-shell.is-glass-auth .login-panel,
+.dark .login-shell.is-glass-auth .login-panel {
+    position: relative;
+    z-index: 2;
+    background: transparent;
+}
+
+.login-shell.is-glass-auth .login-visual::after {
+    display: none;
+}
+
+body:not(.dark) .login-shell.is-glass-auth .login-visual {
+    color: #14151a;
+}
+
+body:not(.dark) .login-shell.is-glass-auth .login-visual > div:last-child > p:last-child {
+    color: #555964;
+}
+
+.login-shell.is-glass-auth .eyebrow {
+    color: #d1000e;
+}
+
+.dark .login-shell.is-glass-auth .eyebrow {
+    color: #ff6b75;
+}
+
+.login-shell.is-glass-auth .login-card-elevated {
+    background: rgba(255, 255, 255, 0.18);
+    backdrop-filter: blur(8px) saturate(145%);
+    -webkit-backdrop-filter: blur(8px) saturate(145%);
+    border: 1px solid rgba(255, 255, 255, 0.72);
+    box-shadow:
+        inset 0 1px 0 rgba(255, 255, 255, 0.90),
+        inset 0 -1px 0 rgba(15, 16, 22, 0.05),
+        0 24px 52px -22px rgba(22, 18, 24, 0.22);
+    border-radius: 26px;
+}
+
+.dark .login-shell.is-glass-auth .login-card-elevated {
+    background: rgba(255, 255, 255, 0.03);
+    border: 1px solid rgba(255, 255, 255, 0.24);
+    box-shadow:
+        inset 0 1px 0 rgba(255, 255, 255, 0.34),
+        inset 0 -1px 0 rgba(255, 255, 255, 0.06),
+        0 28px 60px -22px rgba(0, 0, 0, 0.65);
+}
+
+.login-shell.is-glass-auth .login-eyebrow-pill {
+    background: rgba(255, 12, 26, 0.14);
+    border: 1px solid rgba(255, 12, 26, 0.34);
+    color: #c8000d;
+}
+
+.dark .login-shell.is-glass-auth .login-eyebrow-pill {
+    background: rgba(255, 18, 36, 0.20);
+    border-color: rgba(255, 76, 92, 0.48);
+    color: #ff99a2;
+    box-shadow: 0 0 16px rgba(255, 12, 26, 0.20);
+}
+
+.login-shell.is-glass-auth .login-card input {
+    background: rgba(255, 255, 255, 0.26);
+    border: 1px solid rgba(255, 255, 255, 0.75);
+    backdrop-filter: blur(4px);
+    color: #14151a;
+    border-radius: 12px;
+}
+
+.dark .login-shell.is-glass-auth .login-card input {
+    background: rgba(255, 255, 255, 0.05);
+    border: 1px solid rgba(255, 255, 255, 0.24);
+    color: #ffffff;
+}
+
+.dark .login-shell.is-glass-auth .login-card input:-webkit-autofill,
+.dark .login-shell.is-glass-auth .login-card input:-webkit-autofill:hover,
+.dark .login-shell.is-glass-auth .login-card input:-webkit-autofill:focus {
+    -webkit-box-shadow: 0 0 0 1000px rgba(24, 12, 16, 0.92) inset;
+    -webkit-text-fill-color: #ffffff;
+    caret-color: #ffffff;
+}
+
+.login-shell.is-glass-auth .login-card input:focus {
+    border-color: #ff0c1a;
+    box-shadow: 0 0 0 3px rgba(255, 12, 26, 0.25);
+}
+
+.login-shell.is-glass-auth .primary {
+    background: linear-gradient(180deg, #ff2432 0%, #e00614 100%);
+    color: #ffffff;
+    border: 1px solid rgba(255, 255, 255, 0.26);
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.35), 0 12px 26px -10px rgba(255, 12, 26, 0.72);
+    border-radius: 12px;
+}
+
+.login-shell.is-glass-auth .primary:hover:not(:disabled) {
+    background: linear-gradient(180deg, #ff3643 0%, #eb0816 100%);
+}
+
+.login-shell.is-glass-auth .login-text-button {
+    color: #ff4d5a;
+}
+
+.dark .login-shell.is-glass-auth .login-text-button {
+    color: #ff7c86;
+}
+
+.dark .login-shell.is-glass-auth .login-notice {
+    background: rgba(16, 255, 148, 0.14);
+    border: 1px solid rgba(46, 255, 162, 0.42);
+    color: #84ffcc;
+}
+
+.dark .login-shell.is-glass-auth .invite-summary-pill {
+    background: rgba(255, 255, 255, 0.04);
+    border: 1px solid rgba(255, 255, 255, 0.20);
+    color: #f6f7fb;
+}
+
+@keyframes veOrbFloat1 {
+    0% { transform: translate3d(0, 0, 0) scale(0.95); }
+    100% { transform: translate3d(-26vw, 18vh, 0) scale(1.18); }
+}
+
+@keyframes veOrbFloat2 {
+    0% { transform: translate3d(0, 0, 0) scale(0.95); }
+    100% { transform: translate3d(28vw, -22vh, 0) scale(1.16); }
+}
+
+@keyframes veOrbFloat3 {
+    0% { transform: translate3d(-10vw, 8vh, 0) scale(0.92); }
+    100% { transform: translate3d(14vw, -16vh, 0) scale(1.12); }
+}
+
+@keyframes veSilkFlowA {
+    0% { transform: translate3d(-12%, -8vh, 0) rotate(-6deg) scaleY(0.85); }
+    100% { transform: translate3d(14%, 14vh, 0) rotate(6deg) scaleY(1.38); }
+}
+
+@keyframes veSilkFlowB {
+    0% { transform: translate3d(12%, 8vh, 0) rotate(5deg) scaleY(1.28); }
+    100% { transform: translate3d(-14%, -14vh, 0) rotate(-6deg) scaleY(0.82); }
+}
+
+@keyframes veBokehFloat {
+    0% { transform: translate3d(-30px, 20px, 0) scale(0.84); opacity: 0.42; }
+    100% { transform: translate3d(95px, -85px, 0) scale(1.26); opacity: 0.86; }
+}
+
+.admin-breakdown-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 16px;
+}
+
+@media (max-width: 900px) {
+    .admin-breakdown-grid {
+        grid-template-columns: 1fr;
+    }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .ve-orb,
+    .ve-silk,
+    .ve-bokeh {
+        animation: none !important;
     }
 }
