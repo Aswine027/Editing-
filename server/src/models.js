@@ -208,7 +208,7 @@ const invoiceTemplateSchema = new mongoose.Schema({
 const appNotificationSchema = new mongoose.Schema({
     recipient: { type: mongoose.Schema.Types.ObjectId, ref: 'User', required: true, index: true },
     recipientRole: { type: String, enum: ['admin', 'project_manager', 'editor', 'client'], required: true },
-    type: { type: String, enum: ['project_uploaded', 'review_submitted', 'client_approved', 'client_rework'], required: true },
+    type: { type: String, enum: ['project_uploaded', 'review_submitted', 'client_approved', 'client_rework', 'client_payment'], required: true },
     title: { type: String, required: true, trim: true },
     body: { type: String, required: true, trim: true },
     route: { type: String, default: '#/dashboard' },

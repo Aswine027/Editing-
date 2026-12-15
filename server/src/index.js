@@ -803,6 +803,32 @@ app.patch('/api/pm/editors/:id/clients', auth(['project_manager', 'admin']), asy
     } catch (error) { next(error); }
 });
 
+app.patch('/api/pm/editors/:id/rate', auth(['project_manager', 'admin']), async (req, res, next) => {
+    try {
+        if (!mongoose.isValidObjectId(req.params.id)) {
+            return res.status(400).json({ message: 'Invalid editor ID' });
+        }
+        const rawRate = Number(req.body.ratePerVideo);
+        if (!Number.isFinite(rawRate) || rawRate < 0) {
+            return res.status(400).json({ message: 'Valid pay per video (0 or more) is required' });
+        }
+        const editor = await User.findOneAndUpdate(
+            { _id: req.params.id, role: 'editor' },
+            { $set: { ratePerVideo: Math.round(rawRate) } },
+            { new: true }
+        ).select('-password');
+        if (!editor) return res.status(404).json({ message: 'Editor not found' });
+        res.json(editor);
+    } catch (error) { next(error); }
+});
+
+const sanitizeProjectForRole = (doc, role) => {
+    if (!doc || role !== 'editor') return doc;
+    const plain = typeof doc.toObject === 'function' ? doc.toObject() : { ...doc };
+    delete plain.amount;
+    return plain;
+};
+
 app.get('/api/projects', auth(VALID_ROLES), async (req, res) => {
     let query = {};
     if (req.user.role === 'editor') {
@@ -837,7 +863,7 @@ app.get('/api/projects', auth(VALID_ROLES), async (req, res) => {
         .populate('eligibleEditors', 'name email')
         .populate('createdBy', 'name email')
         .sort({ createdAt: -1 });
-    res.json(projects);
+    res.json(req.user.role === 'editor' ? projects.map((p) => sanitizeProjectForRole(p, req.user.role)) : projects);
 });
 
 const resolveManagerAndAdminTargets = async (assignedManagerId = null) => {
@@ -904,7 +930,7 @@ app.get('/api/projects/:id', auth(VALID_ROLES), async (req, res) => {
             return res.status(403).json({ message: 'Access denied' });
         }
     }
-    res.json(project);
+    res.json(sanitizeProjectForRole(project, req.user.role));
 });
 
 const formatServerDeadline = (value) => new Date(value).toLocaleString('en-IN', {
@@ -1098,7 +1124,7 @@ app.post('/api/projects/:id/claim', auth(['editor']), async (req, res, next) => 
 
         await Promise.allSettled(admins.map((admin) => sendWhatsApp(admin.phone, whatsappText)));
 
-        res.json(project);
+        res.json(sanitizeProjectForRole(project, req.user.role));
     } catch (error) { next(error); }
 });
 
@@ -1151,7 +1177,17 @@ app.get('/api/submissions', auth(VALID_ROLES), async (req, res) => {
         const projects = await Project.find({ createdBy: req.user.id }).select('_id');
         query.project = { $in: projects.map((item) => item._id) };
     }
-    res.json(await Submission.find(query).populate('project').populate('editor', 'name email').sort({ createdAt: -1 }));
+    const submissions = await Submission.find(query).populate('project').populate('editor', 'name email').sort({ createdAt: -1 });
+    if (req.user.role === 'editor') {
+        return res.json(submissions.map((sub) => {
+            const plain = sub.toObject();
+            if (plain.project && typeof plain.project === 'object') {
+                delete plain.project.amount;
+            }
+            return plain;
+        }));
+    }
+    res.json(submissions);
 });
 
 app.patch('/api/submissions/:id/review', auth(['admin', 'project_manager']), upload.single('voiceNote'), async (req, res, next) => {
@@ -1218,10 +1254,16 @@ app.post('/api/projects/:id/client-approve', auth(['admin', 'project_manager', '
             latestSub.status = 'Approved';
             await latestSub.save();
         }
+        const assignedEditorDoc = project.assignedEditor
+            ? await User.findById(project.assignedEditor).select('ratePerVideo').lean()
+            : null;
+        const editorCreditAmount = Number(assignedEditorDoc?.ratePerVideo || 0) > 0
+            ? Number(assignedEditorDoc.ratePerVideo)
+            : Number(project.amount || 0);
         await Promise.all([
             project.save(),
             project.assignedEditor
-                ? WalletTransaction.create({ editor: project.assignedEditor, project: project._id, amount: project.amount, type: 'credit' })
+                ? WalletTransaction.create({ editor: project.assignedEditor, project: project._id, amount: editorCreditAmount, type: 'credit' })
                 : Promise.resolve()
         ]);
         const approveMonitors = await resolveManagerAndAdminTargets(project.assignedManager);
@@ -1421,7 +1463,15 @@ app.post('/api/client/payments', auth(['client']), upload.single('screenshot'), 
         });
         const populated = await ClientPayment.findById(created._id)
             .populate('project', 'name clientName amount status')
-            .populate('client', 'name email phone');
+            .populate('client', 'name email phone assignedManager');
+        const payMonitors = await resolveManagerAndAdminTargets(populated?.client?.assignedManager || null);
+        await createDesktopNotifications(payMonitors, {
+            type: 'client_payment',
+            title: 'Client Payment Submitted',
+            body: `${populated?.client?.name || 'Client'} submitted ₹${amount}${populated?.project?.name ? ` for "${populated.project.name}"` : ''}`,
+            route: '#/payments',
+            projectId: linkedProject
+        });
         res.status(201).json(populated);
     } catch (error) {
         await cleanupUploadedFile();
@@ -1429,7 +1479,7 @@ app.post('/api/client/payments', auth(['client']), upload.single('screenshot'), 
     }
 });
 
-app.get('/api/admin/client-payments', auth(['admin']), async (req, res) => {
+app.get('/api/admin/client-payments', auth(['admin', 'project_manager']), async (req, res) => {
     const payments = await ClientPayment.find({})
         .populate({
             path: 'client',
@@ -1441,7 +1491,7 @@ app.get('/api/admin/client-payments', auth(['admin']), async (req, res) => {
     res.json(payments);
 });
 
-app.patch('/api/admin/client-payments/:id', auth(['admin']), async (req, res) => {
+app.patch('/api/admin/client-payments/:id', auth(['admin', 'project_manager']), async (req, res) => {
     const nextStatus = ['Pending Verification', 'Paid', 'Rejected'].includes(req.body.status) ? req.body.status : null;
     if (!nextStatus) return res.status(400).json({ message: 'Invalid payment status' });
     const updated = await ClientPayment.findByIdAndUpdate(
@@ -1721,6 +1771,71 @@ app.get('/api/dashboard/monthly', auth(['admin', 'project_manager', 'client']), 
             getAvailableMonths(scopeType, scopeId)
         ]);
         res.json({ ...report, availableMonths });
+    } catch (error) { next(error); }
+});
+
+app.get('/api/editor/monthly-summary', auth(['editor']), async (req, res, next) => {
+    try {
+        const currentMonth = getCurrentMonthKey();
+        const { monthKey, monthLabel, startUtc, endUtc } = parseMonthKey(req.query.month || currentMonth);
+        const [editorUser, completedProjects, creditTxs] = await Promise.all([
+            User.findById(req.user.id).select('ratePerVideo').lean(),
+            Project.find({ assignedEditor: req.user.id, status: 'Completed' }).select('amount createdAt updatedAt clientReviewedAt').lean(),
+            WalletTransaction.find({ editor: req.user.id, type: 'credit' }).select('project amount createdAt').lean()
+        ]);
+
+        const prevDate = new Date(parseMonthKey(currentMonth).startUtc.getTime() - 24 * 60 * 60 * 1000);
+        const monthSet = new Set([currentMonth, getCurrentMonthKey(prevDate)]);
+        for (const p of completedProjects) {
+            const dt = p.clientReviewedAt || p.updatedAt || p.createdAt;
+            if (dt) monthSet.add(getCurrentMonthKey(new Date(dt)));
+        }
+        for (const tx of creditTxs) {
+            if (tx.createdAt) monthSet.add(getCurrentMonthKey(new Date(tx.createdAt)));
+        }
+        const availableMonths = [...monthSet].filter((k) => k <= currentMonth).sort((a, b) => b.localeCompare(a));
+
+        const monthCompleted = completedProjects.filter((p) => {
+            const dt = new Date(p.clientReviewedAt || p.updatedAt || p.createdAt);
+            return dt >= startUtc && dt < endUtc;
+        });
+        const monthCredits = creditTxs.filter((tx) => {
+            const dt = new Date(tx.createdAt);
+            return dt >= startUtc && dt < endUtc;
+        });
+
+        const completedProjectIds = new Set(monthCompleted.map((p) => String(p._id)));
+        const extraCreditTxs = monthCredits.filter((tx) => tx.project && !completedProjectIds.has(String(tx.project)));
+        const videosDone = monthCompleted.length + extraCreditTxs.length;
+
+        const ratePerVideo = Number(editorUser?.ratePerVideo || 0);
+        let payAmount = 0;
+        if (ratePerVideo > 0) {
+            payAmount = videosDone * ratePerVideo;
+        } else {
+            const creditByProject = new Map();
+            for (const tx of monthCredits) {
+                if (tx.project) creditByProject.set(String(tx.project), Number(tx.amount || 0));
+            }
+            for (const p of monthCompleted) {
+                const pid = String(p._id);
+                payAmount += creditByProject.has(pid) ? creditByProject.get(pid) : Number(p.amount || 0);
+            }
+            for (const tx of extraCreditTxs) {
+                payAmount += Number(tx.amount || 0);
+            }
+        }
+
+        res.json({
+            monthKey,
+            currentMonth,
+            monthLabel,
+            isCurrentMonth: monthKey === currentMonth,
+            availableMonths,
+            videosDone,
+            ratePerVideo,
+            payAmount
+        });
     } catch (error) { next(error); }
 });
 

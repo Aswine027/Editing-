@@ -114,8 +114,8 @@ const roleLabel = (role, roleType) => (role === 'editor' && roleType ? roleType 
 const defaultPageForRole = (role) => (role === 'editor' ? 'marketplace' : 'dashboard');
 const ALLOWED_PAGES_BY_ROLE = {
     admin: ['dashboard', 'projects', 'review', 'users', 'payments', 'settings'],
-    project_manager: ['dashboard', 'clients', 'projects', 'review', 'editors', 'invoices', 'settings'],
-    editor: ['marketplace', 'projects', 'chat', 'wallet', 'settings'],
+    project_manager: ['dashboard', 'clients', 'projects', 'review', 'editors', 'invoices', 'payments', 'settings'],
+    editor: ['marketplace', 'projects', 'chat', 'settings'],
     client: ['dashboard', 'upload', 'projects', 'review', 'chat', 'payments', 'settings']
 };
 const renderPreparedCanvasUrl = (img, crop, targetWidth, invertIfDark) => {
@@ -847,6 +847,7 @@ function notifTypeIcon(type) {
     if (type === 'review_submitted') return '🎬';
     if (type === 'client_approved') return '✓';
     if (type === 'client_rework') return '↺';
+    if (type === 'client_payment') return '₹';
     return '🔔';
 }
 
@@ -864,9 +865,9 @@ function Shell({ user, onLogout, page, onNavigate, onSwitchRole, switchingRole, 
     const items = user.role === 'admin'
         ? [['dashboard', '◫', 'Dashboard', 'Home'], ['projects', '▣', 'Projects', 'Projects'], ['review', '✓', 'Review queue', 'Reviews'], ['users', '♙', 'Users', 'Users'], ['payments', '₹', 'Payments', 'Payments'], ['settings', '⚙', 'Admin details', 'Admins']]
         : user.role === 'project_manager'
-            ? [['dashboard', '◫', 'Dashboard', 'Home'], ['clients', '◈', 'Clients', 'Clients'], ['projects', '▣', 'Projects', 'Projects'], ['review', '✓', 'Review queue', 'Review'], ['editors', '♙', 'Editors', 'Editors'], ['invoices', '🧾', 'Invoices', 'Invoices'], ['settings', '⚙', 'My details', 'Details']]
+            ? [['dashboard', '◫', 'Dashboard', 'Home'], ['clients', '◈', 'Clients', 'Clients'], ['projects', '▣', 'Projects', 'Projects'], ['review', '✓', 'Review queue', 'Review'], ['editors', '♙', 'Editors', 'Editors'], ['invoices', '🧾', 'Invoices', 'Invoices'], ['payments', '₹', 'Payments', 'Payments'], ['settings', '⚙', 'My details', 'Details']]
             : user.role === 'editor'
-                ? [['marketplace', '◫', 'Marketplace', 'Market'], ['projects', '▣', 'My projects', 'Projects'], ['chat', '💬', 'Messages', 'Chat'], ['wallet', '◉', 'Wallet', 'Wallet'], ['settings', '⚙', 'My details', 'Details']]
+                ? [['marketplace', '◫', 'Marketplace', 'Market'], ['projects', '▣', 'My projects', 'Projects'], ['chat', '💬', 'Messages', 'Chat'], ['settings', '⚙', 'My details', 'Details']]
                 : [['dashboard', '◫', 'Dashboard', 'Home'], ['upload', '⬆', 'Upload video', 'Upload'], ['projects', '▣', 'My projects', 'Projects'], ['review', '✓', 'Review queue', 'Reviews'], ['chat', '💬', 'Messages', 'Chat'], ['payments', '₹', 'Payments', 'Payments'], ['settings', '⚙', 'My details', 'Details']];
     const roleShort = getRoleOption(user.role).shortLabel;
     const allowedRoles = Array.isArray(user.allowedRoles) && user.allowedRoles.length > 1 ? user.allowedRoles : [];
@@ -1853,7 +1854,7 @@ function ProjectCard({ project, submission, nowMs, onViewDetails, onOpenChat, on
     };
 
     return <article className={`project-card ${project.status === 'Open' ? 'project-available' : ''}`}>
-        <div className="card-head"><span className={`status ${statusClass(project.status)}`}>{statusLabel(project.status)}</span><strong>{money(project.amount)}</strong></div>
+        <div className="card-head"><span className={`status ${statusClass(project.status)}`}>{statusLabel(project.status)}</span>{project.amount != null && <strong>{money(project.amount)}</strong>}</div>
         <p className="client-name">{project.clientName}</p><h3>{project.name}</h3><p className="description">{project.description}</p>
         {project.briefVoiceUrl && <div className="brief-voice-inline"><small>🎙 Client voice brief</small><audio className="voice-player" controls src={project.briefVoiceUrl} preload="metadata" /></div>}
         {(project.footageLink || project.referenceLink) && (
@@ -1908,10 +1909,9 @@ function ProjectCard({ project, submission, nowMs, onViewDetails, onOpenChat, on
 function EditorView({ onBusy, page, user, onUserUpdate, onNavigate }) {
     const [projects, setProjects] = useState([]);
     const [submissions, setSubmissions] = useState([]);
-    const [wallet, setWallet] = useState(null);
+    const [monthlySummary, setMonthlySummary] = useState(null);
+    const [summaryMonth, setSummaryMonth] = useState('');
     const [submittingId, setSubmittingId] = useState(null);
-    const [receivingId, setReceivingId] = useState(null);
-    const [walletPreview, setWalletPreview] = useState(null);
     const [selectedProject, setSelectedProject] = useState(null);
     const [chatProject, setChatProject] = useState(null);
     const [chatPeerId, setChatPeerId] = useState('');
@@ -1923,13 +1923,19 @@ function EditorView({ onBusy, page, user, onUserUpdate, onNavigate }) {
     const [filter, setFilter] = useState('All');
 
     const failCountRef = useRef(0);
-    const load = async (silent = false) => {
+    const load = async (silent = false, targetMonth = summaryMonth) => {
         try {
-            const [p, s, w] = await Promise.all([api('/api/projects'), api('/api/submissions'), api('/api/wallet')]);
+            const monthQuery = targetMonth ? `?month=${encodeURIComponent(targetMonth)}` : '';
+            const [p, s, ms] = await Promise.all([
+                api('/api/projects'),
+                api('/api/submissions'),
+                api(`/api/editor/monthly-summary${monthQuery}`)
+            ]);
             failCountRef.current = 0;
             setProjects(p);
             setSubmissions(s);
-            setWallet(w);
+            setMonthlySummary(ms);
+            if (!targetMonth && ms?.monthKey) setSummaryMonth(ms.monthKey);
             setError('');
         }
         catch (err) {
@@ -1951,8 +1957,8 @@ function EditorView({ onBusy, page, user, onUserUpdate, onNavigate }) {
     }, []);
     useEffect(() => {
         setError('');
-        loadRef.current(false);
-    }, [page]);
+        loadRef.current(false, summaryMonth);
+    }, [page, summaryMonth]);
 
     const claim = async (project) => {
         onBusy(true);
@@ -1990,7 +1996,7 @@ function EditorView({ onBusy, page, user, onUserUpdate, onNavigate }) {
             setModalError('');
             setSelectedProject(null);
             await load();
-            setNotice(`Submitted "${project.name}" — sent to Admin for review.`);
+            setNotice(`Submitted "${project.name}" — sent to Client for review.`);
             return true;
         }
         catch (err) {
@@ -2000,22 +2006,14 @@ function EditorView({ onBusy, page, user, onUserUpdate, onNavigate }) {
         }
         finally { setSubmittingId(null); }
     };
-    const receive = async (payout) => {
-        setReceivingId(payout._id);
-        try { await api(`/api/payouts/${payout._id}/received`, { method: 'POST', body: '{}' }); await load(); }
-        catch (err) { setError(err.message); }
-        finally { setReceivingId(null); }
-    };
 
     const openProjects = projects.filter((project) => project.status === 'Open');
     const mine = projects.filter((project) => project.status !== 'Open');
     const filtered = filter === 'All' ? mine : filter === 'Submitted' ? mine.filter((project) => ['Submitted', 'Revision Requested'].includes(project.status)) : mine.filter((project) => project.status === filter);
-    const walletTransactions = wallet?.transactions || [];
-    const walletPayments = wallet?.payments || [];
-    const totalCredits = walletTransactions.filter((item) => item.type === 'credit').reduce((sum, item) => sum + item.amount, 0);
-    const totalPayouts = walletTransactions.filter((item) => item.type === 'payout').reduce((sum, item) => sum + item.amount, 0);
-    const pendingPayouts = walletPayments.filter((item) => item.status === 'pending');
-    const pendingAmount = pendingPayouts.reduce((sum, item) => sum + item.amount, 0);
+    const videosDoneThisMonth = Number(monthlySummary?.videosDone ?? mine.filter((project) => project.status === 'Completed').length);
+    const monthPayAmount = Number(monthlySummary?.payAmount ?? 0);
+    const monthLabel = monthlySummary?.monthLabel || 'This Month';
+    const availableMonths = Array.isArray(monthlySummary?.availableMonths) ? monthlySummary.availableMonths : [];
 
     const latestSubmissionByProject = submissions.reduce((acc, item) => {
         const pid = String(item.project?._id || item.project || '');
@@ -2034,17 +2032,44 @@ function EditorView({ onBusy, page, user, onUserUpdate, onNavigate }) {
                 </div>
             )}
             {openProjects.length > 0 && <div className="marketplace-alert" role="alert"><span className="alert-bell">🔔</span><div><strong>{openProjects.length} new project{openProjects.length === 1 ? '' : 's'} available</strong><p>Open Details to review brief, footage &amp; deadline before accepting.</p></div><b>{openProjects.length}</b></div>}
-            <div className="market-summary"><div><small>Available projects</small><strong>{openProjects.length}</strong></div><div><small>My active work</small><strong>{mine.filter((project) => project.status !== 'Completed').length}</strong></div><div><small>Completed</small><strong>{mine.filter((project) => project.status === 'Completed').length}</strong></div></div>
+            <div className="market-summary"><div><small>Available projects</small><strong>{openProjects.length}</strong></div><div><small>My active work</small><strong>{mine.filter((project) => project.status !== 'Completed').length}</strong></div><div><small>Completed ({monthLabel})</small><strong>{videosDoneThisMonth}</strong></div></div>
             <div className="section-head"><div><p className="eyebrow">AVAILABLE NOW</p><h2>Open projects <span>{openProjects.length}</span></h2></div></div>
             <div className="project-grid">{openProjects.map((project) => <ProjectCard key={project._id} project={project} nowMs={nowMs} onViewDetails={(p) => { setModalLink(''); setModalError(''); setSelectedProject(p); }} />)}{openProjects.length === 0 && <div className="empty">No open projects right now.</div>}</div>
         </>}
         {page === 'projects' && <>
-            <Header title="My projects" subtitle="Track auto-assigned permanent client projects, submissions, live countdown timers, and completed work." />
+            <Header title="My projects" subtitle="Track your videos, deadlines, and monthly pay summary." />
             {Array.isArray(user?.assignedClients) && user.assignedClients.length > 0 && (
                 <div className="login-notice page-alert admin-notice-banner" role="status">
                     <span>🔒 Permanent editor for: <strong>{user.assignedClients.map((c) => c.name).join(', ')}</strong> — new uploads from your client auto-assign directly here.</span>
                 </div>
             )}
+            <section className="editor-monthly-strip" aria-label="Monthly videos and pay">
+                <div className="editor-monthly-copy">
+                    <p className="eyebrow">THIS MONTH SUMMARY · {monthLabel.toUpperCase()}</p>
+                    <h2>Monthly work &amp; pay</h2>
+                    <small>{monthlySummary?.ratePerVideo > 0 ? `Pay rate: ${money(monthlySummary.ratePerVideo)} per completed video` : 'Calculated from your completed videos for this month'}</small>
+                </div>
+                <div className="editor-monthly-stats">
+                    <div className="editor-monthly-box">
+                        <small>Videos done</small>
+                        <strong>{videosDoneThisMonth}</strong>
+                    </div>
+                    <div className="editor-monthly-box is-pay">
+                        <small>Your pay ({monthLabel})</small>
+                        <strong>{money(monthPayAmount)}</strong>
+                    </div>
+                    {availableMonths.length > 0 && (
+                        <label className="editor-month-select-wrap">
+                            <small>Month</small>
+                            <select value={summaryMonth || monthlySummary?.monthKey || ''} onChange={(e) => setSummaryMonth(e.target.value)}>
+                                {availableMonths.map((mk) => (
+                                    <option key={mk} value={mk}>{mk}</option>
+                                ))}
+                            </select>
+                        </label>
+                    )}
+                </div>
+            </section>
             <div className="project-summary-bar">
                 <div><small>Total projects</small><strong>{mine.length}</strong></div>
                 <div><small>In progress</small><strong>{mine.filter((project) => project.status === 'In Progress').length}</strong></div>
@@ -2055,102 +2080,6 @@ function EditorView({ onBusy, page, user, onUserUpdate, onNavigate }) {
                 {[['All', mine.length], ['In Progress', mine.filter((p) => p.status === 'In Progress').length], ['Submitted', mine.filter((p) => ['Submitted', 'Revision Requested'].includes(p.status)).length], ['Completed', mine.filter((p) => p.status === 'Completed').length]].map(([label, count]) => <button key={label} type="button" className={filter === label ? 'active' : ''} aria-selected={filter === label} onClick={() => setFilter(label)}><span>{label}</span><b>{count}</b></button>)}
             </div>
             <div className="project-grid">{filtered.map((project) => <ProjectCard key={project._id} project={project} submission={latestSubmissionByProject[project._id]} nowMs={nowMs} onViewDetails={(p) => { setModalLink(''); setModalError(''); setSelectedProject(p); }} onOpenChat={(p) => setChatProject(p)} onSubmit={submit} submittingId={submittingId} />)}{filtered.length === 0 && <div className="empty"><strong>No projects here</strong><p>Accepted projects will appear here with their live deadline timer.</p></div>}</div>
-        </>}
-        {page === 'wallet' && <>
-            <Header title="Wallet & payments" subtitle="Track approved earnings, inspect payout proofs, and confirm payments." />
-            {!wallet ? <div className="empty wallet-empty-card"><strong>Loading wallet…</strong><p>Fetching your balance and payment records.</p></div> : <>
-                <section className="wallet-hero-grid">
-                    <div className="balance-card wallet-balance-hero">
-                        <div className="balance-card-top">
-                            <span className="eyebrow">AVAILABLE BALANCE</span>
-                            <span className="balance-live-pill">● Live</span>
-                        </div>
-                        <strong>{money(wallet.balance)}</strong>
-                        <p className="balance-sub">{pendingPayouts.length > 0 ? `${pendingPayouts.length} payout${pendingPayouts.length === 1 ? '' : 's'} awaiting your confirmation` : '✓ Updated in real time after approvals'}</p>
-                    </div>
-                    <div className="wallet-metrics-grid">
-                        <article className="wallet-metric-card metric-credit">
-                            <small>Total earned</small>
-                            <strong>{money(totalCredits)}</strong>
-                            <span>{walletTransactions.filter((item) => item.type === 'credit').length} approved project{walletTransactions.filter((item) => item.type === 'credit').length === 1 ? '' : 's'}</span>
-                        </article>
-                        <article className="wallet-metric-card metric-payout">
-                            <small>Payouts received</small>
-                            <strong>{money(totalPayouts)}</strong>
-                            <span>{walletPayments.filter((item) => item.status === 'received').length} confirmed transfer{walletPayments.filter((item) => item.status === 'received').length === 1 ? '' : 's'}</span>
-                        </article>
-                        <article className="wallet-metric-card metric-pending">
-                            <small>Pending confirmation</small>
-                            <strong>{money(pendingAmount)}</strong>
-                            <span>{pendingPayouts.length ? 'Confirm below after checking bank' : 'All payouts settled'}</span>
-                        </article>
-                    </div>
-                </section>
-
-                <div className="section-head"><div><p className="eyebrow">PAYOUT SCREENSHOTS</p><h2>Payment confirmations <span>{walletPayments.length}</span></h2></div></div>
-                {walletPayments.length === 0 ? (
-                    <div className="empty wallet-empty-card">
-                        <strong>No payout screenshots yet</strong>
-                        <p>When an admin sends a payout and uploads proof, it will appear here for you to confirm.</p>
-                    </div>
-                ) : (
-                    <div className="payment-list wallet-payment-grid">
-                        {walletPayments.map((payment) => (
-                            <article className={`payment-row wallet-payment-card ${payment.status === 'pending' ? 'is-pending' : ''}`} key={payment._id}>
-                                {payment.screenshotUrl ? (
-                                    <button type="button" className="payment-thumb-btn" title="View payout screenshot" onClick={() => setWalletPreview(payment)}>
-                                        <img src={payment.screenshotUrl} alt="Payment screenshot" />
-                                        <span>View</span>
-                                    </button>
-                                ) : (
-                                    <div className="payment-thumb-placeholder" aria-hidden="true">₹</div>
-                                )}
-                                <div className="wallet-payment-info">
-                                    <div className="wallet-payment-head">
-                                        <strong>{money(payment.amount)}</strong>
-                                        <span className={`status ${payment.status === 'received' ? 'completed' : 'submitted'}`}>{payment.status === 'received' ? 'Received' : 'Pending confirmation'}</span>
-                                    </div>
-                                    <small>{new Date(payment.createdAt).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' })}{payment.upiTransactionId ? ` · UPI ID: ${payment.upiTransactionId}` : ''}{payment.receivedAt ? ` · Confirmed ${new Date(payment.receivedAt).toLocaleDateString('en-IN', { day: 'numeric', month: 'short' })}` : ''}</small>
-                                </div>
-                                <div className="wallet-payment-actions">
-                                    {payment.screenshotUrl && <button type="button" className="secondary compact" onClick={() => setWalletPreview(payment)}>Receipt</button>}
-                                    {payment.status === 'pending' && <button type="button" className="primary compact" disabled={receivingId === payment._id} onClick={() => receive(payment)}>{receivingId === payment._id ? 'Confirming…' : 'Confirm received ✓'}</button>}
-                                </div>
-                            </article>
-                        ))}
-                    </div>
-                )}
-
-                <div className="section-head"><div><p className="eyebrow">LEDGER</p><h2>Transaction history <span>{walletTransactions.length}</span></h2></div></div>
-                <div className="table-card">
-                    <table>
-                        <thead><tr><th>Date</th><th>Project / Description</th><th>Type</th><th>Amount</th></tr></thead>
-                        <tbody>
-                            {walletTransactions.length === 0 ? (
-                                <tr><td colSpan="4" className="table-empty-cell">No wallet transactions yet. Complete an approved project to receive earnings here.</td></tr>
-                            ) : (
-                                walletTransactions.map((item) => (
-                                    <tr key={item._id}>
-                                        <td>{new Date(item.createdAt).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' })}</td>
-                                        <td><strong>{item.project?.name || (item.type === 'payout' ? 'Manual bank / UPI payout' : 'Wallet credit')}</strong></td>
-                                        <td><span className={`status ${item.type === 'credit' ? 'completed' : 'admin-approved'}`}>{item.type === 'credit' ? 'Credit' : 'Payout'}</span></td>
-                                        <td><strong className={item.type === 'credit' ? 'tx-credit' : 'tx-payout'}>{item.type === 'credit' ? '+' : '-'}{money(item.amount)}</strong></td>
-                                    </tr>
-                                ))
-                            )}
-                        </tbody>
-                    </table>
-                </div>
-            </>}
-            {walletPreview && <div className="payout-overlay" onMouseDown={(event) => { if (event.target === event.currentTarget) setWalletPreview(null); }}>
-                <section className="payout-dialog payout-preview-dialog" role="dialog" aria-modal="true" aria-labelledby="wallet-preview-title">
-                    <div className="payout-dialog-heading">
-                        <div><p className="eyebrow">PAYOUT PROOF</p><h2 id="wallet-preview-title">{money(walletPreview.amount)}</h2><small>{walletPreview.status === 'received' ? 'Confirmed received' : 'Pending your confirmation'}</small></div>
-                        <button type="button" className="payout-close" aria-label="Close receipt preview" onClick={() => setWalletPreview(null)}>×</button>
-                    </div>
-                    <img className="payout-preview-image" src={walletPreview.screenshotUrl} alt="Payout proof screenshot" />
-                </section>
-            </div>}
         </>}
         {page === 'chat' && <PersonalChatSection user={user} initialPeerId={chatPeerId} />}
         {page === 'settings' && <MyDetailsSection user={user} onUserUpdate={onUserUpdate} title="My details" subtitle="Manage your name, email, WhatsApp number, and specialty." showRoleType />}
@@ -2171,7 +2100,6 @@ function EditorView({ onBusy, page, user, onUserUpdate, onNavigate }) {
                     </div>
                     <div className="project-detail-badges">
                         <span className={`status ${statusClass(activeProject.status)}`}>{statusLabel(activeProject.status)}</span>
-                        <strong className="project-detail-amount">{money(activeProject.amount)}</strong>
                     </div>
                     {activeProject.status === 'Revision Requested' && (modalSubmission?.comment || modalSubmission?.voiceNoteUrl) && (
                         <div className="revision-note">
@@ -2184,8 +2112,8 @@ function EditorView({ onBusy, page, user, onUserUpdate, onNavigate }) {
                         <strong>{isAlreadySubmitted ? formatDeadline(activeProject.deadline) : modalCountdown.label}</strong>
                     </div>
                     <dl className="editor-detail-grid">
+                        <div><dt>Client</dt><dd>{activeProject.clientName || 'Client'}</dd></div>
                         <div><dt>Deadline</dt><dd>{formatDeadline(activeProject.deadline)}</dd></div>
-                        <div><dt>Payout</dt><dd>{money(activeProject.amount)}</dd></div>
                     </dl>
                     <div className="project-detail-brief">
                         <strong>Project brief</strong>
@@ -4282,6 +4210,11 @@ function ProjectManagerView({ onBusy, page, user, onUserUpdate, onNavigate }) {
     const [submissions, setSubmissions] = useState([]);
     const [clientReviews, setClientReviews] = useState([]);
     const [editors, setEditors] = useState([]);
+    const [clientPayments, setClientPayments] = useState([]);
+    const [managingClientPaymentId, setManagingClientPaymentId] = useState('');
+    const [paymentScreenshotPreview, setPaymentScreenshotPreview] = useState(null);
+    const [editorRateDrafts, setEditorRateDrafts] = useState({});
+    const [savingRateId, setSavingRateId] = useState('');
     const [pmClients, setPmClients] = useState([]);
     const [boardClients, setBoardClients] = useState([]);
     const [editorSelections, setEditorSelections] = useState({});
@@ -4315,20 +4248,31 @@ function ProjectManagerView({ onBusy, page, user, onUserUpdate, onNavigate }) {
 
     const load = async (silent = false) => {
         try {
-            const [p, s, cr, ed, cls, allCls, dash] = await Promise.all([
+            const [p, s, cr, ed, cls, allCls, dash, cp] = await Promise.all([
                 api('/api/projects'),
                 api('/api/submissions'),
                 api('/api/admin/client-reviews'),
                 api('/api/admin/editors'),
                 api('/api/pm/clients'),
                 api('/api/pm/client-boards'),
-                api('/api/admin/dashboard')
+                api('/api/admin/dashboard'),
+                api('/api/admin/client-payments')
             ]);
             failCountRef.current = 0;
             setProjects(p);
             setSubmissions(s);
             setClientReviews(cr);
             setEditors(ed);
+            setClientPayments(Array.isArray(cp) ? cp : []);
+            setEditorRateDrafts((prev) => {
+                const next = { ...prev };
+                for (const edItem of ed) {
+                    if (savingRateId !== edItem._id && next[edItem._id] === undefined) {
+                        next[edItem._id] = edItem.ratePerVideo ? String(edItem.ratePerVideo) : '';
+                    }
+                }
+                return next;
+            });
             setPmClients(cls);
             setBoardClients(allCls);
             const knownClients = allCls.length > 0 ? allCls : cls;
@@ -4846,6 +4790,41 @@ function ProjectManagerView({ onBusy, page, user, onUserUpdate, onNavigate }) {
         }
     };
 
+    const updateClientPaymentStatus = async (cp, nextStatus) => {
+        setManagingClientPaymentId(cp._id);
+        setError('');
+        try {
+            const updated = await api(`/api/admin/client-payments/${cp._id}`, {
+                method: 'PATCH',
+                body: JSON.stringify({ status: nextStatus })
+            });
+            setClientPayments((prev) => prev.map((item) => item._id === updated._id ? updated : item));
+            setPmNotice(`Updated ${cp.client?.name || 'client'} payment status to ${nextStatus}.`);
+        } catch (e) { setError(e.message); }
+        finally { setManagingClientPaymentId(''); }
+    };
+
+    const saveEditorRate = async (editorItem) => {
+        const parsed = Number(editorRateDrafts[editorItem._id] || 0);
+        if (!Number.isFinite(parsed) || parsed < 0) {
+            setError('Enter a valid per-video pay rate (0 or more).');
+            return;
+        }
+        setSavingRateId(editorItem._id);
+        setError('');
+        setPmNotice('');
+        try {
+            const updated = await api(`/api/pm/editors/${editorItem._id}/rate`, {
+                method: 'PATCH',
+                body: JSON.stringify({ ratePerVideo: Math.round(parsed) })
+            });
+            setEditors((prev) => prev.map((ed) => ed._id === updated._id ? { ...ed, ratePerVideo: updated.ratePerVideo } : ed));
+            setEditorRateDrafts((prev) => ({ ...prev, [editorItem._id]: updated.ratePerVideo ? String(updated.ratePerVideo) : '' }));
+            setPmNotice(`Saved pay rate for ${updated.name}: ${money(updated.ratePerVideo)} per video.`);
+        } catch (e) { setError(e.message); }
+        finally { setSavingRateId(''); }
+    };
+
     return <>
         {error && <div className="alert page-alert">{error}</div>}
         {pmNotice && <div className="login-notice page-alert admin-notice-banner" role="status"><span>✓ {pmNotice}</span><button type="button" className="notice-dismiss" aria-label="Dismiss notice" onClick={() => setPmNotice('')}>×</button></div>}
@@ -4859,6 +4838,7 @@ function ProjectManagerView({ onBusy, page, user, onUserUpdate, onNavigate }) {
                         <div className="timeline-item"><span className="timeline-icon">◆</span><div><strong>Open projects</strong><p>{projects.filter((project) => project.status === 'Open').length} awaiting editor pickup</p></div><small>{projects.filter((project) => project.status === 'Open').length}</small></div>
                         <div className="timeline-item"><span className="timeline-icon">▶</span><div><strong>Active edits</strong><p>{projects.filter((project) => ['In Progress', 'Revision Requested'].includes(project.status)).length} currently with editors</p></div><small>{projects.filter((project) => ['In Progress', 'Revision Requested'].includes(project.status)).length}</small></div>
                         <div className="timeline-item"><span className="timeline-icon">★</span><div><strong>Client editor reviews</strong><p>{clientReviews.length} review(s) submitted by clients</p></div><small>{clientReviews.length}</small></div>
+                        <button type="button" className="timeline-item timeline-item-btn" onClick={() => onNavigate('payments')}><span className="timeline-icon">₹</span><div><strong>Client payments</strong><p>{clientPayments.length} payment(s) · {money(clientPayments.filter((cp) => cp.status === 'Paid').reduce((sum, cp) => sum + (cp.amount || 0), 0))} paid</p></div><small>{clientPayments.length}</small></button>
                     </div>
                 </section>
             </div>
@@ -5051,6 +5031,21 @@ function ProjectManagerView({ onBusy, page, user, onUserUpdate, onNavigate }) {
                             </div>
                         )}
                     </div>
+                    <div className="pm-editor-rate-row">
+                        <label>
+                            <span>Editor pay / video (₹)</span>
+                            <input
+                                type="number"
+                                min="0"
+                                placeholder="e.g. 500"
+                                value={editorRateDrafts[editor._id] ?? (editor.ratePerVideo ? String(editor.ratePerVideo) : '')}
+                                onChange={(e) => setEditorRateDrafts((prev) => ({ ...prev, [editor._id]: e.target.value }))}
+                            />
+                        </label>
+                        <button type="button" className="secondary compact" disabled={savingRateId === editor._id} onClick={() => saveEditorRate(editor)}>
+                            {savingRateId === editor._id ? 'Saving…' : 'Save pay rate'}
+                        </button>
+                    </div>
                     <div className="editor-card-actions">
                         <button
                             type="button"
@@ -5066,6 +5061,54 @@ function ProjectManagerView({ onBusy, page, user, onUserUpdate, onNavigate }) {
             })}</div>
         </>}
         {page === 'invoices' && <PmInvoicesSection />}
+        {page === 'payments' && <>
+            <Header title="Client payments" subtitle="All payment details and receipts submitted by clients appear here (hidden from Editors)." />
+            <div className="table-card">
+                <table>
+                    <thead><tr><th>Client</th><th>Project</th><th>Amount</th><th>Transaction &amp; Note</th><th>Date</th><th>Status</th><th>Receipt</th><th>Actions</th></tr></thead>
+                    <tbody>
+                        {clientPayments.length === 0 ? (
+                            <tr><td colSpan="8" className="table-empty-cell">No client payments submitted yet.</td></tr>
+                        ) : clientPayments.map((cp) => (
+                            <tr key={cp._id}>
+                                <td><strong>{cp.client?.name || 'Client'}</strong><small>{cp.client?.email}{cp.client?.assignedManager?.name ? ` · Mgr: ${cp.client.assignedManager.name}` : ''}</small></td>
+                                <td>{cp.project?.name || 'General payment'}</td>
+                                <td><strong>{money(cp.amount)}</strong></td>
+                                <td>{cp.transactionId || cp.paymentMethod || 'UPI / Bank'}{cp.note && <small>{cp.note}</small>}</td>
+                                <td>{new Date(cp.createdAt).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' })}</td>
+                                <td><span className={`status ${cp.status === 'Paid' ? 'completed' : cp.status === 'Rejected' ? 'revision-requested' : 'submitted'}`}>{cp.status}</span></td>
+                                <td>{cp.screenshotUrl ? <button type="button" className="secondary compact" onClick={() => setPaymentScreenshotPreview({ url: cp.screenshotUrl, clientName: cp.client?.name || 'Client', amount: cp.amount })}>View screenshot</button> : <small className="payout-empty">No image</small>}</td>
+                                <td>
+                                    <div className="table-actions">
+                                        {cp.status !== 'Paid' && (
+                                            <button type="button" className="secondary compact" disabled={managingClientPaymentId === cp._id} onClick={() => updateClientPaymentStatus(cp, 'Paid')}>
+                                                {managingClientPaymentId === cp._id ? 'Saving…' : 'Mark Paid'}
+                                            </button>
+                                        )}
+                                        {cp.status !== 'Rejected' && (
+                                            <button type="button" className="secondary compact payout-delete" disabled={managingClientPaymentId === cp._id} onClick={() => updateClientPaymentStatus(cp, 'Rejected')}>
+                                                Reject
+                                            </button>
+                                        )}
+                                    </div>
+                                </td>
+                            </tr>
+                        ))}
+                    </tbody>
+                </table>
+            </div>
+            {paymentScreenshotPreview && (
+                <div className="payout-overlay" onMouseDown={(e) => { if (e.target === e.currentTarget) setPaymentScreenshotPreview(null); }}>
+                    <section className="payout-dialog payout-preview-dialog" role="dialog" aria-modal="true">
+                        <div className="payout-dialog-heading">
+                            <div><p className="eyebrow">CLIENT PAYMENT RECEIPT</p><h2>{paymentScreenshotPreview.clientName} — {money(paymentScreenshotPreview.amount)}</h2></div>
+                            <button type="button" className="payout-close" onClick={() => setPaymentScreenshotPreview(null)}>×</button>
+                        </div>
+                        <img className="payout-preview-image" src={paymentScreenshotPreview.url} alt="Client payment screenshot" />
+                    </section>
+                </div>
+            )}
+        </>}
         {page === 'settings' && <MyDetailsSection user={user} onUserUpdate={onUserUpdate} title="My details" subtitle="Manage your Project Manager name, email, and WhatsApp number." />}
         {selectedEditor && <div className="payout-overlay" onMouseDown={(e) => { if (e.target === e.currentTarget) setSelectedEditor(null); }}>
             <section className="payout-dialog editor-detail-dialog" role="dialog" aria-modal="true" aria-labelledby="pm-editor-title">
