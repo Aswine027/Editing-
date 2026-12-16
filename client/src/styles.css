@@ -5349,7 +5349,7 @@ body:not(.dark) .stat:nth-child(6) {
 }
 
 .deadline-dialog {
-    width: min(100%, 560px);
+    width: min(100%, 680px);
     display: grid;
     gap: 16px;
 }
@@ -5357,14 +5357,19 @@ body:not(.dark) .stat:nth-child(6) {
 .deadline-presets {
     display: flex;
     flex-wrap: wrap;
+    align-items: center;
     gap: 8px;
+}
+
+.deadline-presets button {
+    min-height: 34px;
 }
 
 .deadline-body {
     display: grid;
-    grid-template-columns: 1.15fr 0.85fr;
+    grid-template-columns: minmax(0, 1.25fr) minmax(260px, 0.75fr);
     gap: 16px;
-    align-items: start;
+    align-items: stretch;
 }
 
 .deadline-calendar {
@@ -5372,6 +5377,9 @@ body:not(.dark) .stat:nth-child(6) {
     border: 1px solid #e4e7dc;
     border-radius: 12px;
     padding: 14px;
+    display: grid;
+    grid-template-rows: auto auto 1fr;
+    align-content: start;
 }
 
 .deadline-cal-head {
@@ -5456,6 +5464,7 @@ body:not(.dark) .stat:nth-child(6) {
     border-radius: 12px;
     padding: 14px;
     display: grid;
+    align-content: start;
     gap: 10px;
 }
 
@@ -5501,11 +5510,13 @@ body:not(.dark) .stat:nth-child(6) {
 
 .deadline-hours-grid button,
 .deadline-minutes-row button {
+    min-width: 0;
     border: 1px solid #dde1d5;
     background: #ffffff;
     color: #171816;
     border-radius: 8px;
     padding: 7px 4px;
+    text-align: center;
     font: inherit;
     font-size: 12px;
     font-weight: 600;
@@ -7872,4 +7883,362 @@ body:not(.dark) .login-shell.is-glass-auth .login-visual > div:last-child > p:la
 
 .timeline-item-btn:hover {
     border-color: rgba(255, 76, 88, 0.6);
+}
+
+/* Mobile Responsive Alignment & Overflow Fixes */
+html,
+body {
+    max-width: 100%;
+    overflow-x: clip;
+}
+
+.app-shell,
+.main,
+.monthly-report-panel,
+.settings-grid,
+.admin-breakdown-grid,
+.invoice-studio-grid,
+.client-upload-layout,
+.dashboard-live-grid,
+.personal-chat-shell {
+    min-width: 0;
+}
+
+.main > *,
+.monthly-report-panel > *,
+.settings-grid > *,
+.admin-breakdown-grid > *,
+.invoice-studio-grid > *,
+.client-upload-layout > *,
+.dashboard-live-grid > * {
+    min-width: 0;
+}
+
+.table-card {
+    max-width: 100%;
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+}
+
+@media (max-width: 700px) {
+    .app-shell.is-admin-glass-shell {
+        display: block;
+        width: 100%;
+        max-width: 100%;
+        overflow-x: clip;
+    }
+
+    .app-shell.is-admin-glass-shell .main {
+        width: 100%;
+        max-width: 100%;
+        padding: 12px 12px calc(92px + env(safe-area-inset-bottom, 0px));
+    }
+
+    .dark .app-shell.is-admin-glass-shell .sidebar {
+        position: fixed;
+        z-index: 40;
+        left: 0;
+        right: 0;
+        bottom: 0;
+        top: auto;
+        width: 100%;
+        height: auto;
+        min-height: 62px;
+        padding: 6px 8px calc(6px + env(safe-area-inset-bottom, 0px));
+        border-right: 0;
+        border-top: 1px solid rgba(255, 76, 88, 0.28);
+        background: rgba(14, 5, 8, 0.90);
+        backdrop-filter: blur(24px) saturate(165%);
+        -webkit-backdrop-filter: blur(24px) saturate(165%);
+        box-shadow: 0 -10px 30px rgba(0, 0, 0, 0.55);
+    }
+
+    .app-shell.is-admin-glass-shell .sidebar nav {
+        display: flex;
+        flex-direction: row;
+        align-items: stretch;
+        justify-content: flex-start;
+        gap: 6px;
+        width: 100%;
+        overflow-x: auto;
+        scrollbar-width: none;
+    }
+
+    .app-shell.is-admin-glass-shell .sidebar nav button {
+        flex: 0 0 auto;
+        min-width: 62px;
+        padding: 7px 10px;
+        border-radius: 12px;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        gap: 3px;
+        text-align: center;
+    }
+
+    .app-shell.is-admin-glass-shell .mobile-topbar,
+    .dark .app-shell.is-admin-glass-shell .mobile-topbar {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 10px;
+        padding: 10px 12px;
+        margin-bottom: 14px;
+        border-radius: 16px;
+        border: 1px solid rgba(255, 255, 255, 0.16);
+        background: rgba(24, 9, 13, 0.72);
+    }
+
+    .mobile-topbar-brand {
+        min-width: 0;
+        flex: 1;
+    }
+
+    .mobile-topbar-brand small {
+        display: block;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+    }
+
+    .mobile-topbar-actions {
+        flex-shrink: 0;
+        gap: 6px;
+    }
+
+    .app-shell.is-admin-glass-shell .mobile-workspace-switcher,
+    .dark .app-shell.is-admin-glass-shell .mobile-workspace-switcher {
+        padding: 8px 10px;
+        margin-bottom: 14px;
+        border-radius: 14px;
+        border: 1px solid rgba(255, 255, 255, 0.14);
+        background: rgba(24, 9, 13, 0.62);
+    }
+
+    .topbar {
+        margin-bottom: 16px;
+        gap: 10px;
+    }
+
+    .topbar h1 {
+        font-size: 24px;
+        letter-spacing: -0.6px;
+    }
+
+    .monthly-report-head {
+        flex-direction: column;
+        align-items: stretch;
+        padding: 14px;
+        gap: 12px;
+    }
+
+    .monthly-title-row h2 {
+        font-size: 19px;
+    }
+
+    .monthly-picker-controls {
+        display: grid;
+        grid-template-columns: 1fr;
+        width: 100%;
+        gap: 10px;
+    }
+
+    .monthly-select,
+    .monthly-month-input {
+        min-width: 0;
+        width: 100%;
+    }
+
+    .monthly-kpi-grid {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 10px;
+    }
+
+    .admin-accounts-head,
+    .section-head,
+    .monthly-table-head,
+    .invoice-template-bar,
+    .invoice-paper-head {
+        flex-direction: column;
+        align-items: flex-start;
+        gap: 10px;
+    }
+
+    .invoice-paper-meta {
+        text-align: left;
+    }
+
+    .admin-accounts-head button,
+    .invoice-template-actions,
+    .invoice-template-actions > * {
+        width: 100%;
+    }
+
+    .invoice-template-actions {
+        display: grid;
+        grid-template-columns: 1fr;
+        gap: 8px;
+    }
+
+    .editor-monthly-strip {
+        flex-direction: column;
+        align-items: stretch;
+        padding: 15px;
+        gap: 12px;
+    }
+
+    .editor-monthly-stats {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 10px;
+        width: 100%;
+    }
+
+    .editor-monthly-box {
+        min-width: 0;
+        padding: 11px 12px;
+    }
+
+    .editor-month-select-wrap {
+        grid-column: 1 / -1;
+    }
+
+    .pm-square-head,
+    .editor-card-head {
+        flex-wrap: wrap;
+        gap: 8px;
+    }
+
+    .pm-video-counts {
+        gap: 8px;
+    }
+
+    .pm-square-footer {
+        flex-wrap: wrap;
+        gap: 8px;
+    }
+
+    .pm-square-footer button {
+        flex: 1 1 130px;
+    }
+
+    .pm-editor-rate-row {
+        flex-direction: column;
+        align-items: stretch;
+        gap: 8px;
+    }
+
+    .pm-editor-rate-row button {
+        width: 100%;
+    }
+
+    .editor-card-actions {
+        display: grid;
+        grid-template-columns: 1fr;
+        gap: 8px;
+    }
+
+    .editor-card-actions button {
+        width: 100%;
+    }
+
+    .submit-row,
+    .invite-copy-row,
+    .payout-dialog-actions {
+        flex-direction: column;
+        align-items: stretch;
+    }
+
+    .submit-row button,
+    .invite-copy-row button,
+    .payout-dialog-actions button {
+        width: 100%;
+    }
+
+    .card-footer-actions {
+        flex-wrap: wrap;
+    }
+
+    .card-footer-actions > button {
+        min-width: 120px;
+    }
+
+    .notif-toast-stack {
+        top: 12px;
+        left: 12px;
+        right: 12px;
+        width: auto;
+    }
+
+    .notif-drawer {
+        padding: 14px;
+    }
+}
+
+@media (min-width: 701px) and (max-width: 1000px) {
+    .sidebar {
+        padding: 18px 8px;
+        overflow-x: hidden;
+    }
+
+    .sidebar .brand {
+        padding: 0 0 14px;
+        justify-content: center;
+    }
+
+    .sidebar .befhue-logo-badge.is-compact {
+        padding: 4px 5px;
+        border-radius: 8px;
+        max-width: 58px;
+    }
+
+    .sidebar .befhue-logo-badge.is-compact img {
+        width: 46px;
+        height: auto;
+        max-width: 100%;
+    }
+
+    .sidebar nav button {
+        justify-content: center;
+        padding: 10px 0;
+        gap: 0;
+    }
+
+    .sidebar nav button .nav-label-full,
+    .sidebar nav button .nav-label-short {
+        display: none;
+    }
+
+    .sidebar nav button .nav-icon {
+        width: auto;
+        font-size: 17px;
+        line-height: 1;
+    }
+
+    .notif-sidebar-btn {
+        position: relative;
+        justify-content: center;
+        padding: 10px 0;
+        gap: 0;
+    }
+
+    .notif-sidebar-btn em,
+    .notif-sidebar-btn .notif-enable-pill {
+        display: none;
+    }
+
+    .notif-sidebar-btn .notif-unread-badge {
+        position: absolute;
+        top: -4px;
+        right: 4px;
+        min-width: 18px;
+        height: 18px;
+        padding: 0 4px;
+        font-size: 0.65rem;
+    }
+
+    .sidebar .profile {
+        justify-content: center;
+        padding-top: 12px;
+    }
 }

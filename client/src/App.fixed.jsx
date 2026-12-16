@@ -2047,7 +2047,7 @@ function EditorView({ onBusy, page, user, onUserUpdate, onNavigate }) {
                 <div className="editor-monthly-copy">
                     <p className="eyebrow">THIS MONTH SUMMARY · {monthLabel.toUpperCase()}</p>
                     <h2>Monthly work &amp; pay</h2>
-                    <small>{monthlySummary?.ratePerVideo > 0 ? `Pay rate: ${money(monthlySummary.ratePerVideo)} per completed video` : 'Calculated from your completed videos for this month'}</small>
+                    <small>{monthlySummary?.rateConfigured ? `Pay rate: ${money(monthlySummary.ratePerVideo)} per completed video` : 'Pay updates once Project Manager sets your per-video rate'}</small>
                 </div>
                 <div className="editor-monthly-stats">
                     <div className="editor-monthly-box">
@@ -4215,6 +4215,7 @@ function ProjectManagerView({ onBusy, page, user, onUserUpdate, onNavigate }) {
     const [paymentScreenshotPreview, setPaymentScreenshotPreview] = useState(null);
     const [editorRateDrafts, setEditorRateDrafts] = useState({});
     const [savingRateId, setSavingRateId] = useState('');
+    const [assigningProjectId, setAssigningProjectId] = useState('');
     const [pmClients, setPmClients] = useState([]);
     const [boardClients, setBoardClients] = useState([]);
     const [editorSelections, setEditorSelections] = useState({});
@@ -4825,17 +4826,79 @@ function ProjectManagerView({ onBusy, page, user, onUserUpdate, onNavigate }) {
         finally { setSavingRateId(''); }
     };
 
+    const assignProjectEditor = async (project, editorId) => {
+        setAssigningProjectId(project._id);
+        setError('');
+        setPmNotice('');
+        try {
+            const updated = await api(`/api/projects/${project._id}/assign-editor`, {
+                method: 'PATCH',
+                body: JSON.stringify({ editorId: editorId || '' })
+            });
+            setProjects((prev) => prev.map((p) => p._id === updated._id ? updated : p));
+            setPmNotice(updated.assignedEditor?.name
+                ? `Assigned "${updated.name}" to ${updated.assignedEditor.name}.`
+                : `Unassigned "${updated.name}" — awaiting editor assignment.`);
+        } catch (e) { setError(e.message); }
+        finally { setAssigningProjectId(''); }
+    };
+
+    const unassignedProjects = projects.filter((p) => !p.assignedEditor);
+    const orderedVisibleProjects = [...visibleProjects].sort((a, b) => {
+        if (!a.assignedEditor !== !b.assignedEditor) return !a.assignedEditor ? -1 : 1;
+        return new Date(b.createdAt) - new Date(a.createdAt);
+    });
+
     return <>
         {error && <div className="alert page-alert">{error}</div>}
         {pmNotice && <div className="login-notice page-alert admin-notice-banner" role="status"><span>✓ {pmNotice}</span><button type="button" className="notice-dismiss" aria-label="Dismiss notice" onClick={() => setPmNotice('')}>×</button></div>}
         {page === 'dashboard' && <>
-            <Header title={`${getTimeGreeting()}, ${user?.name || 'Project Manager'}`} subtitle="Project Manager workspace — oversee all client projects, assign permanent editors, and track reviews." action={<div className="dashboard-actions"><span className="live-clock">◷ {liveTime}</span></div>} />
+            <Header title={`${getTimeGreeting()}, ${user?.name || 'Project Manager'}`} subtitle="Project Manager workspace — oversee all client projects, assign editors, and track reviews." action={<div className="dashboard-actions"><span className="live-clock">◷ {liveTime}</span></div>} />
             <MonthlyDashboardPanel role="project_manager" />
+            {unassignedProjects.length > 0 && (
+                <section className="admin-accounts-panel">
+                    <div className="admin-accounts-head">
+                        <div>
+                            <p className="eyebrow">NEW CLIENT UPLOADS · NEEDS EDITOR</p>
+                            <h2>Assign Editor ({unassignedProjects.length})</h2>
+                        </div>
+                        <button type="button" className="secondary compact" onClick={() => onNavigate('projects')}>Open Projects table →</button>
+                    </div>
+                    <div className="table-card">
+                        <table>
+                            <thead><tr><th>Project</th><th>Client</th><th>Amount</th><th>Deadline</th><th>Assign Editor</th></tr></thead>
+                            <tbody>
+                                {unassignedProjects.map((project) => (
+                                    <tr key={project._id}>
+                                        <td><strong>{project.name}</strong><small>{project.description}</small></td>
+                                        <td>{project.clientName}</td>
+                                        <td><strong>{money(project.amount)}</strong></td>
+                                        <td>{formatDeadline(project.deadline)}</td>
+                                        <td>
+                                            <select
+                                                className="manager-assign-select"
+                                                value={project.assignedEditor?._id || ''}
+                                                disabled={assigningProjectId === project._id}
+                                                onChange={(e) => assignProjectEditor(project, e.target.value)}
+                                            >
+                                                <option value="">Select editor…</option>
+                                                {editors.filter((ed) => ed.active).map((ed) => (
+                                                    <option key={ed._id} value={ed._id}>{ed.name} ({ed.roleType || 'Editor'})</option>
+                                                ))}
+                                            </select>
+                                        </td>
+                                    </tr>
+                                ))}
+                            </tbody>
+                        </table>
+                    </div>
+                </section>
+            )}
             <div className="dashboard-live-grid">
                 <section className="live-panel">
                     <div className="live-panel-head"><div><p className="eyebrow">LIVE OPERATIONS</p><h2>Pipeline status</h2></div><span className="live-indicator"><i></i> Live</span></div>
                     <div className="live-timeline">
-                        <div className="timeline-item"><span className="timeline-icon">◆</span><div><strong>Open projects</strong><p>{projects.filter((project) => project.status === 'Open').length} awaiting editor pickup</p></div><small>{projects.filter((project) => project.status === 'Open').length}</small></div>
+                        <div className="timeline-item"><span className="timeline-icon">◆</span><div><strong>Awaiting editor assignment</strong><p>{unassignedProjects.length} uploaded by client(s)</p></div><small>{unassignedProjects.length}</small></div>
                         <div className="timeline-item"><span className="timeline-icon">▶</span><div><strong>Active edits</strong><p>{projects.filter((project) => ['In Progress', 'Revision Requested'].includes(project.status)).length} currently with editors</p></div><small>{projects.filter((project) => ['In Progress', 'Revision Requested'].includes(project.status)).length}</small></div>
                         <div className="timeline-item"><span className="timeline-icon">★</span><div><strong>Client editor reviews</strong><p>{clientReviews.length} review(s) submitted by clients</p></div><small>{clientReviews.length}</small></div>
                         <button type="button" className="timeline-item timeline-item-btn" onClick={() => onNavigate('payments')}><span className="timeline-icon">₹</span><div><strong>Client payments</strong><p>{clientPayments.length} payment(s) · {money(clientPayments.filter((cp) => cp.status === 'Paid').reduce((sum, cp) => sum + (cp.amount || 0), 0))} paid</p></div><small>{clientPayments.length}</small></button>
@@ -4938,7 +5001,7 @@ function ProjectManagerView({ onBusy, page, user, onUserUpdate, onNavigate }) {
                         <button type="button" className="secondary compact" onClick={() => setSelectedBoardKey('')}>Show all clients</button>
                     )}
                 </div>
-                <div className="table-card"><table><thead><tr><th>Project</th><th>Client</th><th>Amount</th><th>Status</th><th>Deadline</th><th>Actions</th></tr></thead><tbody>{visibleProjects.length === 0 ? <tr><td colSpan="6" className="table-empty-cell">No projects in this view yet.</td></tr> : visibleProjects.map((project) => <tr key={project._id}><td><strong>{project.name}</strong><small>{project.assignedEditor?.name || (project.eligibleEditors?.length ? project.eligibleEditors.map((e) => e.name).join(', ') : 'Not assigned')}</small></td><td>{project.clientName}</td><td>{money(project.amount)}</td><td><span className={`status ${statusClass(project.status)}`}>{statusLabel(project.status)}</span></td><td>{formatDeadline(project.deadline)}</td><td><div className="table-actions">{project.assignedEditor && <button type="button" className="secondary compact action-chat" onClick={() => setChatProject(project)}>💬 Chat</button>}<button type="button" className="secondary compact action-edit" onClick={() => editProject(project)}>✎ Edit</button><button type="button" className="secondary compact action-delete" onClick={() => deleteProject(project)}>🗑 Delete</button></div></td></tr>)}</tbody></table></div>
+                <div className="table-card"><table><thead><tr><th>Project</th><th>Client</th><th>Amount</th><th>Assign Editor</th><th>Status</th><th>Deadline</th><th>Actions</th></tr></thead><tbody>{orderedVisibleProjects.length === 0 ? <tr><td colSpan="7" className="table-empty-cell">No projects in this view yet.</td></tr> : orderedVisibleProjects.map((project) => <tr key={project._id}><td><strong>{project.name}</strong><small>{project.assignedEditor?.name || 'Needs editor'}</small></td><td>{project.clientName}</td><td>{money(project.amount)}</td><td><select className="manager-assign-select" value={project.assignedEditor?._id || ''} disabled={assigningProjectId === project._id} onChange={(e) => assignProjectEditor(project, e.target.value)}><option value="">Select editor…</option>{editors.filter((ed) => ed.active).map((ed) => <option key={ed._id} value={ed._id}>{ed.name}</option>)}</select></td><td><span className={`status ${statusClass(project.status)}`}>{statusLabel(project.status)}</span></td><td>{formatDeadline(project.deadline)}</td><td><div className="table-actions">{project.assignedEditor && <button type="button" className="secondary compact action-chat" onClick={() => setChatProject(project)}>💬 Chat</button>}<button type="button" className="secondary compact action-edit" onClick={() => editProject(project)}>✎ Edit</button><button type="button" className="secondary compact action-delete" onClick={() => deleteProject(project)}>🗑 Delete</button></div></td></tr>)}</tbody></table></div>
             </section>
         </>}
         {page === 'review' && <>
@@ -5342,7 +5405,7 @@ function ClientView({ onBusy, page, user, onUserUpdate, onNavigate }) {
                 setNotice(`Updated "${form.name.trim()}" details.`);
             } else {
                 await api('/api/projects', { method: 'POST', body });
-                setNotice(`Uploaded "${form.name.trim()}". Your project is now live for editors.`);
+                setNotice(`Uploaded "${form.name.trim()}". Sent to Project Manager for editor assignment.`);
             }
             resetUploadForm();
             await load();

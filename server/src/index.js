@@ -838,7 +838,6 @@ app.get('/api/projects', auth(VALID_ROLES), async (req, res) => {
             query = {
                 $or: [
                     { assignedEditor: req.user.id },
-                    { status: 'Open', createdBy: { $in: assignedClientIds } },
                     { status: 'Open', eligibleEditors: req.user.id }
                 ]
             };
@@ -920,8 +919,7 @@ app.get('/api/projects/:id', auth(VALID_ROLES), async (req, res) => {
         const assignedClients = await User.find({ role: 'client', assignedEditors: req.user.id }).select('_id').lean();
         const assignedClientIds = assignedClients.map((c) => String(c._id));
         const isAssigned = String(project.assignedEditor?._id || project.assignedEditor) === String(req.user.id);
-        const isEligible = project.eligibleEditors?.some((ed) => String(ed._id || ed) === String(req.user.id))
-            || assignedClientIds.includes(String(project.createdBy?._id || project.createdBy));
+        const isEligible = project.eligibleEditors?.some((ed) => String(ed._id || ed) === String(req.user.id));
         const isUnrestrictedOpen = assignedClientIds.length === 0
             && project.status === 'Open'
             && !project.restrictedToAssignedEditors
@@ -975,8 +973,9 @@ app.post('/api/projects', auth(['admin', 'client']), upload.single('briefVoice')
         } else {
             assignedManager = creator?.assignedManager || null;
         }
-        let restrictedToAssignedEditors = req.user.role === 'client';
-        let eligibleEditors = restrictedToAssignedEditors ? (creator?.assignedEditors || []) : [];
+        const isClientUpload = req.user.role === 'client';
+        let restrictedToAssignedEditors = isClientUpload;
+        let eligibleEditors = [];
 
         if (['admin', 'project_manager'].includes(req.user.role) && req.body.clientId) {
             if (!mongoose.isValidObjectId(req.body.clientId)) {
@@ -993,7 +992,7 @@ app.post('/api/projects', auth(['admin', 'client']), upload.single('briefVoice')
             eligibleEditors = targetClient.assignedEditors || [];
         }
 
-        const autoAssignedEditorId = restrictedToAssignedEditors && eligibleEditors.length === 1
+        const autoAssignedEditorId = !isClientUpload && restrictedToAssignedEditors && eligibleEditors.length === 1
             ? eligibleEditors[0]
             : null;
 
@@ -1014,12 +1013,14 @@ app.post('/api/projects', auth(['admin', 'client']), upload.single('briefVoice')
             acceptedAt: autoAssignedEditorId ? new Date() : null,
             status: autoAssignedEditorId ? 'In Progress' : 'Open'
         });
-        const editors = restrictedToAssignedEditors
-            ? await User.find({ _id: { $in: eligibleEditors }, role: 'editor', active: true })
-            : await (async () => {
-                const busyEditorIds = await User.distinct('assignedEditors', { role: 'client' });
-                return User.find({ role: 'editor', active: true, _id: { $nin: busyEditorIds } });
-            })();
+        const editors = isClientUpload
+            ? []
+            : restrictedToAssignedEditors
+                ? await User.find({ _id: { $in: eligibleEditors }, role: 'editor', active: true })
+                : await (async () => {
+                    const busyEditorIds = await User.distinct('assignedEditors', { role: 'client' });
+                    return User.find({ role: 'editor', active: true, _id: { $nin: busyEditorIds } });
+                })();
         const baseUrl = getPublicBaseUrl(req);
         const deadlineLabel = formatServerDeadline(project.deadline);
 
@@ -1027,8 +1028,8 @@ app.post('/api/projects', auth(['admin', 'client']), upload.single('briefVoice')
             const loginUrl = `${baseUrl}/#/?email=${encodeURIComponent(editor.email)}`;
             const isPermanentDirect = autoAssignedEditorId && String(autoAssignedEditorId) === String(editor._id);
             return sendWhatsApp(editor.phone, isPermanentDirect
-                ? `Assigned to you (Permanent Editor for ${project.clientName}): ${project.name}. Amount: ₹${project.amount}. Deadline: ${deadlineLabel}. Open befhue.: ${loginUrl}`
-                : `New project: ${project.name}. Quoted: ₹${project.amount}. Deadline: ${deadlineLabel}. Login to befhue. to claim it: ${loginUrl}`);
+                ? `Assigned to you (${project.clientName}): ${project.name}. Deadline: ${deadlineLabel}. Open befhue.: ${loginUrl}`
+                : `New project: ${project.name}. Deadline: ${deadlineLabel}. Login to befhue. to claim it: ${loginUrl}`);
         }));
         const populatedProject = await Project.findById(project._id)
             .populate('assignedEditor', 'name email')
@@ -1043,8 +1044,10 @@ app.post('/api/projects', auth(['admin', 'client']), upload.single('briefVoice')
         }));
         await createDesktopNotifications([...editorTargets, ...monitorTargets], {
             type: 'project_uploaded',
-            title: 'New Video Uploaded',
-            body: `${project.clientName} uploaded "${project.name}" (Due: ${deadlineLabel})`,
+            title: isClientUpload ? 'New Client Project — Assign Editor' : 'New Video Uploaded',
+            body: isClientUpload
+                ? `${project.clientName} uploaded "${project.name}" — open Projects to assign an editor`
+                : `${project.clientName} uploaded "${project.name}" (Due: ${deadlineLabel})`,
             route: '#/projects',
             projectId: project._id
         });
@@ -1089,18 +1092,74 @@ app.patch('/api/projects/:id', auth(['admin', 'project_manager', 'client']), upl
     } catch (error) { next(error); }
 });
 
+app.patch('/api/projects/:id/assign-editor', auth(['project_manager', 'admin']), async (req, res, next) => {
+    try {
+        if (!mongoose.isValidObjectId(req.params.id)) {
+            return res.status(400).json({ message: 'Invalid project ID' });
+        }
+        const project = await Project.findById(req.params.id);
+        if (!project) return res.status(404).json({ message: 'Project not found' });
+
+        const rawEditorId = String(req.body.editorId || '').trim();
+        if (!rawEditorId) {
+            project.assignedEditor = null;
+            project.eligibleEditors = [];
+            project.restrictedToAssignedEditors = true;
+            project.acceptedAt = null;
+            if (project.status === 'In Progress') project.status = 'Open';
+            await project.save();
+            const unPop = await Project.findById(project._id)
+                .populate('assignedEditor', 'name email')
+                .populate('assignedManager', 'name email')
+                .populate('eligibleEditors', 'name email')
+                .populate('createdBy', 'name email');
+            return res.json(unPop);
+        }
+
+        if (!mongoose.isValidObjectId(rawEditorId)) {
+            return res.status(400).json({ message: 'Invalid editor ID' });
+        }
+        const editor = await User.findOne({ _id: rawEditorId, role: 'editor', active: true }).select('_id name email phone');
+        if (!editor) return res.status(404).json({ message: 'Active editor not found' });
+
+        project.assignedEditor = editor._id;
+        project.eligibleEditors = [editor._id];
+        project.restrictedToAssignedEditors = true;
+        if (!project.acceptedAt) project.acceptedAt = new Date();
+        if (project.status === 'Open') project.status = 'In Progress';
+        await project.save();
+
+        const deadlineLabel = formatServerDeadline(project.deadline);
+        const baseUrl = getPublicBaseUrl(req);
+        const loginUrl = `${baseUrl}/#/?email=${encodeURIComponent(editor.email)}`;
+        await Promise.allSettled([
+            sendWhatsApp(editor.phone, `New project assigned to you (${project.clientName}): ${project.name}. Deadline: ${deadlineLabel}. Open befhue.: ${loginUrl}`),
+            createDesktopNotifications([{ userId: editor._id, role: 'editor', route: '#/projects' }], {
+                type: 'project_uploaded',
+                title: 'New Project Assigned to You',
+                body: `Project Manager assigned "${project.name}" (${project.clientName}) — Due: ${deadlineLabel}`,
+                route: '#/projects',
+                projectId: project._id
+            })
+        ]);
+
+        const populated = await Project.findById(project._id)
+            .populate('assignedEditor', 'name email')
+            .populate('assignedManager', 'name email')
+            .populate('eligibleEditors', 'name email')
+            .populate('createdBy', 'name email');
+        res.json(populated);
+    } catch (error) { next(error); }
+});
+
 app.post('/api/projects/:id/claim', auth(['editor']), async (req, res, next) => {
     try {
         const existing = await Project.findById(req.params.id);
         if (!existing) return res.status(404).json({ message: 'Project not found' });
-        const assignedClients = await User.find({ role: 'client', assignedEditors: req.user.id }).select('_id').lean();
-        const assignedClientIds = assignedClients.map((c) => String(c._id));
-        const isEligibleForClient = assignedClientIds.includes(String(existing.createdBy))
-            || existing.eligibleEditors?.some((ed) => String(ed) === String(req.user.id));
+        const isEligible = existing.eligibleEditors?.some((ed) => String(ed) === String(req.user.id));
         const isRestricted = existing.restrictedToAssignedEditors || (existing.eligibleEditors && existing.eligibleEditors.length > 0);
-        if ((assignedClientIds.length > 0 && !isEligibleForClient)
-            || (isRestricted && !existing.eligibleEditors.some((ed) => String(ed) === String(req.user.id)) && !assignedClientIds.includes(String(existing.createdBy)))) {
-            return res.status(403).json({ message: 'You can only accept projects from your assigned client(s)' });
+        if (isRestricted && !isEligible) {
+            return res.status(403).json({ message: 'Only a Project Manager can assign this project' });
         }
         if (existing.deadline && new Date(existing.deadline) <= new Date()) {
             return res.status(400).json({ message: 'This project deadline has already passed' });
@@ -1259,10 +1318,10 @@ app.post('/api/projects/:id/client-approve', auth(['admin', 'project_manager', '
             : null;
         const editorCreditAmount = Number(assignedEditorDoc?.ratePerVideo || 0) > 0
             ? Number(assignedEditorDoc.ratePerVideo)
-            : Number(project.amount || 0);
+            : 0;
         await Promise.all([
             project.save(),
-            project.assignedEditor
+            project.assignedEditor && editorCreditAmount > 0
                 ? WalletTransaction.create({ editor: project.assignedEditor, project: project._id, amount: editorCreditAmount, type: 'credit' })
                 : Promise.resolve()
         ]);
@@ -1809,22 +1868,8 @@ app.get('/api/editor/monthly-summary', auth(['editor']), async (req, res, next) 
         const videosDone = monthCompleted.length + extraCreditTxs.length;
 
         const ratePerVideo = Number(editorUser?.ratePerVideo || 0);
-        let payAmount = 0;
-        if (ratePerVideo > 0) {
-            payAmount = videosDone * ratePerVideo;
-        } else {
-            const creditByProject = new Map();
-            for (const tx of monthCredits) {
-                if (tx.project) creditByProject.set(String(tx.project), Number(tx.amount || 0));
-            }
-            for (const p of monthCompleted) {
-                const pid = String(p._id);
-                payAmount += creditByProject.has(pid) ? creditByProject.get(pid) : Number(p.amount || 0);
-            }
-            for (const tx of extraCreditTxs) {
-                payAmount += Number(tx.amount || 0);
-            }
-        }
+        const rateConfigured = ratePerVideo > 0;
+        const payAmount = rateConfigured ? videosDone * ratePerVideo : 0;
 
         res.json({
             monthKey,
@@ -1834,6 +1879,7 @@ app.get('/api/editor/monthly-summary', auth(['editor']), async (req, res, next) 
             availableMonths,
             videosDone,
             ratePerVideo,
+            rateConfigured,
             payAmount
         });
     } catch (error) { next(error); }
