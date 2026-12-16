@@ -5346,10 +5346,13 @@ body:not(.dark) .stat:nth-child(6) {
 
 .deadline-overlay {
     z-index: 1200;
+    place-items: start center;
 }
 
 .deadline-dialog {
     width: min(100%, 680px);
+    max-height: calc(100dvh - 48px);
+    overflow-y: auto;
     display: grid;
     gap: 16px;
 }
