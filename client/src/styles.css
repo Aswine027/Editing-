@@ -5646,6 +5646,96 @@ body:not(.dark) .stat:nth-child(6) {
     }
 }
 
+@media (max-height: 520px) and (min-width: 641px) {
+    .deadline-overlay {
+        overflow: hidden;
+        padding: 8px;
+    }
+
+    .deadline-dialog {
+        max-height: none;
+        overflow: visible;
+        padding: 10px;
+        gap: 6px;
+    }
+
+    .deadline-dialog h2 {
+        font-size: 20px;
+    }
+
+    .deadline-dialog .payout-close {
+        width: 30px;
+        height: 30px;
+        flex-basis: 30px;
+        font-size: 20px;
+    }
+
+    .deadline-presets {
+        gap: 5px;
+    }
+
+    .deadline-presets .compact {
+        min-height: 26px;
+        padding: 4px 8px;
+        font-size: 11px;
+    }
+
+    .deadline-body {
+        grid-template-columns: minmax(0, 1fr) minmax(0, .8fr);
+        gap: 8px;
+    }
+
+    .deadline-calendar,
+    .deadline-time-panel {
+        padding: 8px;
+    }
+
+    .deadline-cal-head {
+        margin-bottom: 4px;
+    }
+
+    .deadline-cal-nav button {
+        width: 26px;
+        height: 26px;
+    }
+
+    .deadline-weekdays,
+    .deadline-days-grid {
+        gap: 2px;
+    }
+
+    .deadline-weekdays span {
+        padding: 2px 0;
+    }
+
+    .deadline-day-btn {
+        height: 24px;
+        border-radius: 6px;
+    }
+
+    .deadline-time-panel {
+        gap: 5px;
+    }
+
+    .deadline-ampm-row {
+        padding: 2px;
+    }
+
+    .deadline-ampm-row button {
+        padding: 4px 0;
+    }
+
+    .deadline-hours-grid button,
+    .deadline-minutes-row button {
+        padding: 4px 2px;
+    }
+
+    .deadline-footer {
+        gap: 6px;
+        padding-top: 4px;
+    }
+}
+
 .dark .pm-square-assign-box {
     background: #242621;
     border-color: #363930;
