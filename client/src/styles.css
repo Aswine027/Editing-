@@ -5346,7 +5346,7 @@ body:not(.dark) .stat:nth-child(6) {
 
 .deadline-overlay {
     z-index: 1200;
-    place-items: start center;
+    place-items: center;
 }
 
 .deadline-dialog {

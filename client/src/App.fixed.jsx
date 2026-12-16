@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 
 const api = async (path, options = {}) => {
     const token = localStorage.getItem('frameflow_token');
@@ -649,7 +650,7 @@ function DeadlineDateTimePicker({ value, onChange, required = false, placeholder
                 <span className="deadline-trigger-text">{formattedPreview || placeholder}</span>
                 <span className="deadline-trigger-caret" aria-hidden="true">▾</span>
             </button>
-            {open && (
+            {open && createPortal(
                 <div className="payout-overlay deadline-overlay" onMouseDown={(e) => { if (e.target === e.currentTarget) setOpen(false); }}>
                     <section className="payout-dialog deadline-dialog" role="dialog" aria-modal="true" aria-label="Select deadline date and time">
                         <div className="payout-dialog-heading">
@@ -780,7 +781,8 @@ function DeadlineDateTimePicker({ value, onChange, required = false, placeholder
                             </div>
                         </div>
                     </section>
-                </div>
+                </div>,
+                document.body
             )}
         </div>
     );
