@@ -5406,8 +5406,14 @@ function ClientView({ onBusy, page, user, onUserUpdate, onNavigate }) {
                 await api(`/api/projects/${editingProjectId}`, { method: 'PATCH', body });
                 setNotice(`Updated "${form.name.trim()}" details.`);
             } else {
-                await api('/api/projects', { method: 'POST', body });
-                setNotice(`Uploaded "${form.name.trim()}". Sent to Project Manager for editor assignment.`);
+                const created = await api('/api/projects', { method: 'POST', body });
+                const editorTeam = (created.eligibleEditors || []).map((editor) => editor.name).filter(Boolean);
+                const routingMessage = created.assignedEditor?.name
+                    ? `Assigned directly to ${created.assignedEditor.name}.`
+                    : editorTeam.length > 0
+                        ? `Sent to your permanent editor team (${editorTeam.join(', ')}); one editor will accept it.`
+                        : 'Your Project Manager will assign an editor.';
+                setNotice(`Uploaded "${form.name.trim()}". ${routingMessage}`);
             }
             resetUploadForm();
             await load();
@@ -5570,10 +5576,7 @@ function ClientView({ onBusy, page, user, onUserUpdate, onNavigate }) {
                             <label>Brand / Client name
                                 <input required placeholder="Your name or brand" value={form.clientName} onChange={(e) => setForm({ ...form, clientName: e.target.value })} />
                             </label>
-                            <label>Budget (₹)
-                                <input required type="number" min="0" placeholder="e.g. 2500" value={form.amount} onChange={(e) => setForm({ ...form, amount: e.target.value })} />
-                            </label>
-                            <label>Deadline (Date &amp; Time)
+                            <label className="wide">Deadline (Date &amp; Time)
                                 <DeadlineDateTimePicker required value={form.deadline} onChange={(val) => setForm({ ...form, deadline: val })} />
                             </label>
                         </div>

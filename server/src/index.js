@@ -951,7 +951,7 @@ app.post('/api/projects', auth(['admin', 'client']), upload.single('briefVoice')
         const clientName = String(req.body.clientName || req.user.name || 'Client').trim();
         const footageLink = String(req.body.footageLink || '').trim();
         const referenceLink = String(req.body.referenceLink || '').trim();
-        const amount = Number(req.body.amount);
+        const amount = req.body.amount !== undefined && req.body.amount !== '' ? Number(req.body.amount) : 0;
         const deadline = new Date(req.body.deadline);
         const rawDescription = String(req.body.description || '').trim();
         const briefVoiceUrl = serializeUploadedMedia(req.file);
@@ -977,6 +977,16 @@ app.post('/api/projects', auth(['admin', 'client']), upload.single('briefVoice')
         let restrictedToAssignedEditors = isClientUpload;
         let eligibleEditors = [];
 
+        if (isClientUpload && creator?.assignedEditors?.length) {
+            const activeEditors = await User.find({
+                _id: { $in: creator.assignedEditors },
+                role: 'editor',
+                active: true
+            }).select('_id').lean();
+            const activeEditorIds = new Set(activeEditors.map((editor) => String(editor._id)));
+            eligibleEditors = creator.assignedEditors.filter((editorId) => activeEditorIds.has(String(editorId)));
+        }
+
         if (['admin', 'project_manager'].includes(req.user.role) && req.body.clientId) {
             if (!mongoose.isValidObjectId(req.body.clientId)) {
                 return res.status(400).json({ message: 'Selected client ID is invalid' });
@@ -992,7 +1002,7 @@ app.post('/api/projects', auth(['admin', 'client']), upload.single('briefVoice')
             eligibleEditors = targetClient.assignedEditors || [];
         }
 
-        const autoAssignedEditorId = !isClientUpload && restrictedToAssignedEditors && eligibleEditors.length === 1
+        const autoAssignedEditorId = restrictedToAssignedEditors && eligibleEditors.length === 1
             ? eligibleEditors[0]
             : null;
 
@@ -1013,14 +1023,12 @@ app.post('/api/projects', auth(['admin', 'client']), upload.single('briefVoice')
             acceptedAt: autoAssignedEditorId ? new Date() : null,
             status: autoAssignedEditorId ? 'In Progress' : 'Open'
         });
-        const editors = isClientUpload
-            ? []
-            : restrictedToAssignedEditors
-                ? await User.find({ _id: { $in: eligibleEditors }, role: 'editor', active: true })
-                : await (async () => {
-                    const busyEditorIds = await User.distinct('assignedEditors', { role: 'client' });
-                    return User.find({ role: 'editor', active: true, _id: { $nin: busyEditorIds } });
-                })();
+        const editors = restrictedToAssignedEditors
+            ? await User.find({ _id: { $in: eligibleEditors }, role: 'editor', active: true })
+            : await (async () => {
+                const busyEditorIds = await User.distinct('assignedEditors', { role: 'client' });
+                return User.find({ role: 'editor', active: true, _id: { $nin: busyEditorIds } });
+            })();
         const baseUrl = getPublicBaseUrl(req);
         const deadlineLabel = formatServerDeadline(project.deadline);
 
@@ -1042,12 +1050,29 @@ app.post('/api/projects', auth(['admin', 'client']), upload.single('briefVoice')
             role: 'editor',
             route: autoAssignedEditorId && String(autoAssignedEditorId) === String(ed._id) ? '#/projects' : '#/marketplace'
         }));
-        await createDesktopNotifications([...editorTargets, ...monitorTargets], {
+        await createDesktopNotifications(editorTargets, {
             type: 'project_uploaded',
-            title: isClientUpload ? 'New Client Project — Assign Editor' : 'New Video Uploaded',
-            body: isClientUpload
-                ? `${project.clientName} uploaded "${project.name}" — open Projects to assign an editor`
-                : `${project.clientName} uploaded "${project.name}" (Due: ${deadlineLabel})`,
+            title: autoAssignedEditorId
+                ? 'New Project Assigned to You'
+                : restrictedToAssignedEditors && eligibleEditors.length > 1
+                    ? 'New Project from Your Assigned Client'
+                    : 'New Video Uploaded',
+            body: autoAssignedEditorId
+                ? `${project.clientName} uploaded "${project.name}" — it is assigned directly to you (Due: ${deadlineLabel})`
+                : restrictedToAssignedEditors && eligibleEditors.length > 1
+                    ? `${project.clientName} uploaded "${project.name}" — it is available to your assigned team to claim (Due: ${deadlineLabel})`
+                    : `${project.clientName} uploaded "${project.name}" (Due: ${deadlineLabel})`,
+            route: '#/projects',
+            projectId: project._id
+        });
+        await createDesktopNotifications(monitorTargets, {
+            type: 'project_uploaded',
+            title: restrictedToAssignedEditors && eligibleEditors.length === 0
+                ? 'New Client Project — Assign Editor'
+                : 'New Client Project',
+            body: restrictedToAssignedEditors && eligibleEditors.length === 0
+                ? `${project.clientName} uploaded "${project.name}" — no active permanent editor is assigned`
+                : `${project.clientName} uploaded "${project.name}" and it has been routed to the assigned editor${eligibleEditors.length === 1 ? '' : ' team'} (Due: ${deadlineLabel})`,
             route: '#/projects',
             projectId: project._id
         });
@@ -1480,7 +1505,7 @@ app.post('/api/client/payments', auth(['client']), upload.single('screenshot'), 
         }
     };
     try {
-        const amount = Number(req.body.amount);
+        const amount = req.body.amount !== undefined && req.body.amount !== '' ? Number(req.body.amount) : 0;
         const transactionId = String(req.body.transactionId || '').trim();
         const paymentMethod = String(req.body.paymentMethod || 'UPI / Bank').trim() || 'UPI / Bank';
         const note = String(req.body.note || '').trim();
@@ -1587,7 +1612,7 @@ app.post('/api/admin/payouts', auth(['admin']), upload.single('screenshot'), asy
         }
     };
     try {
-        const amount = Number(req.body.amount);
+        const amount = req.body.amount !== undefined && req.body.amount !== '' ? Number(req.body.amount) : 0;
         const upiTransactionId = String(req.body.upiTransactionId || '').trim();
         if (!req.file || !req.body.editorId || amount <= 0) {
             await cleanupUploadedFile();
